@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="壁と床を描き、Babylon.jsの3D美術館HTMLを書き出すフロアエディター" />
+    <title>Museum Floor Editor</title>
+    <link rel="stylesheet" href="./app.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="app-header">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div><h1>Museum Floor Editor</h1><p>PHASE 01 — FLOOR PLAN</p></div>
+        </div>
+        <div class="header-actions" aria-label="ファイルと出力">
+          <div class="history-actions">
+            <button id="undoButton" class="icon-button" type="button" title="元に戻す (Ctrl+Z)" aria-label="元に戻す">↶</button>
+            <button id="redoButton" class="icon-button" type="button" title="やり直す (Ctrl+Shift+Z)" aria-label="やり直す">↷</button>
+          </div>
+          <button id="saveButton" class="button button-quiet" type="button">JSON保存</button>
+          <label class="button button-quiet" for="loadInput">JSON読込</label>
+          <input id="loadInput" type="file" accept="application/json,.json" hidden />
+          <button id="previewButton" class="button button-preview" type="button">3Dプレビュー</button>
+          <button id="exportButton" class="button button-primary" type="button">HTMLを出力</button>
+        </div>
+      </header>
+
+      <div class="app-body">
+        <aside class="tool-panel">
+          <section class="panel-section">
+            <h2>描画ツール</h2>
+            <div class="tool-list" role="toolbar" aria-label="描画ツール">
+              <button class="tool-button is-active" type="button" data-tool="select"><span class="tool-icon icon-select" aria-hidden="true"></span><span><strong>選択</strong><small>移動・削除</small></span><kbd>V</kbd></button>
+              <button class="tool-button" type="button" data-tool="wall-h"><span class="tool-icon icon-horizontal" aria-hidden="true"></span><span><strong>横壁</strong><small>横方向へドラッグ</small></span><kbd>H</kbd></button>
+              <button class="tool-button" type="button" data-tool="wall-v"><span class="tool-icon icon-vertical" aria-hidden="true"></span><span><strong>縦壁</strong><small>縦方向へドラッグ</small></span><kbd>J</kbd></button>
+              <button class="tool-button" type="button" data-tool="freehand"><span class="tool-icon icon-freehand" aria-hidden="true"></span><span><strong>フリーハンド</strong><small>短い直線へ変換</small></span><kbd>F</kbd></button>
+              <button class="tool-button" type="button" data-tool="fill"><span class="tool-icon icon-fill" aria-hidden="true"></span><span><strong>床を塗る</strong><small>閉領域をクリック</small></span><kbd>G</kbd></button>
+              <button class="tool-button" type="button" data-tool="erase"><span class="tool-icon icon-erase" aria-hidden="true"></span><span><strong>消去</strong><small>壁または床を削除</small></span><kbd>E</kbd></button>
+            </div>
+          </section>
+
+          <section class="panel-section">
+            <h2>壁の種類</h2>
+            <div class="kind-switch" role="radiogroup" aria-label="壁の種類">
+              <button class="kind-button is-active" type="button" data-kind="solid" role="radio" aria-checked="true"><span class="solid-swatch"></span>通常壁</button>
+              <button class="kind-button" type="button" data-kind="transparent" role="radio" aria-checked="false"><span class="transparent-swatch"></span>透明壁</button>
+            </div>
+            <p class="hint">透明壁は床の境界になりますが、3Dには表示されず通り抜けられます。</p>
+          </section>
+
+          <section class="panel-section dimensions">
+            <h2>空間設定</h2>
+            <dl>
+              <div><dt>編集範囲</dt><dd>20 × 20 m</dd></div>
+              <div><dt>グリッド</dt><dd>0.25 m</dd></div>
+              <div><dt>壁の高さ</dt><dd>3.00 m</dd></div>
+              <div><dt>壁の厚さ</dt><dd>0.15 m</dd></div>
+            </dl>
+          </section>
+
+          <section class="panel-section panel-bottom">
+            <h2>プレイヤー</h2>
+            <button class="tool-button start-position-button" type="button" data-tool="start"><span class="tool-icon icon-start" aria-hidden="true"></span><span><strong>開始位置</strong><small>床の上をクリック</small></span><kbd>P</kbd></button>
+            <p id="playerStartStatus" class="start-status">未設定</p>
+            <div class="legend"><span><i class="legend-wall"></i>通常壁</span><span><i class="legend-transparent"></i>透明壁</span><span><i class="legend-floor"></i>床</span></div>
+            <button id="clearFloorButton" class="text-button" type="button">床だけ消去</button>
+            <button id="clearAllButton" class="text-button danger" type="button">すべて消去</button>
+          </section>
+        </aside>
+
+        <main class="workspace">
+          <div class="view-tabs" role="tablist" aria-label="表示切替">
+            <button id="planTab" class="view-tab is-active" type="button" role="tab" aria-selected="true">2D設計図</button>
+            <button id="previewTab" class="view-tab" type="button" role="tab" aria-selected="false">3Dプレビュー</button>
+          </div>
+
+          <section id="planView" class="view is-active" aria-label="2D設計図">
+            <canvas id="planCanvas"></canvas>
+            <div class="canvas-help"><span>ホイール：拡大縮小</span><span>Space＋ドラッグ / 中ボタン：移動</span><span>Delete：選択を削除</span></div>
+          </section>
+
+          <section id="previewView" class="view" aria-label="3Dプレビュー">
+            <canvas id="previewCanvas"></canvas>
+            <div class="preview-overlay"><strong>クリックして歩く</strong><span>WASD / 矢印：移動　マウス：視点　Esc：解除</span></div>
+            <div id="emptyPreview" class="empty-preview"><div class="empty-preview-icon" aria-hidden="true"></div><h2>まだ3D空間はありません</h2><p>壁で領域を閉じ、床ツールで塗りつぶしてください。</p></div>
+          </section>
+
+          <footer class="status-bar" aria-live="polite">
+            <span id="toolStatus">選択ツール</span><span id="objectStatus">壁 0</span><span id="floorStatus">床 0.00 m²</span><span id="zoomStatus">100%</span><span id="coordinateStatus" class="coordinate">X 0.00 / Y 0.00 m</span>
+          </footer>
+        </main>
+      </div>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="https://cdn.babylonjs.com/babylon.js"></script>
+    <script src="./app.js"></script>
+  </body>
+</html>
