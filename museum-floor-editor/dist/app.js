@@ -8,6 +8,7 @@
   const WALL_THICKNESS = 0.15;
   const FLOOR_THICKNESS = 0.08;
   const HISTORY_LIMIT = 80;
+  const MEDIA_MARK_DEPTH = 0.3;
 
   const planCanvas = document.getElementById("planCanvas");
   const previewCanvas = document.getElementById("previewCanvas");
@@ -469,14 +470,45 @@
     const length = Math.hypot(dx, dy);
     if (!length) return null;
     const t = clamp(exhibit.wallT, 0, 1);
+    const halfSpan = Math.min(exhibit.width || 0, length) / length / 2;
+    // Hang on the side that has floor. Only when floor is on both sides (a partition) or
+    // on neither does the side chosen at placement time (wallSide) decide.
+    const side = floorFacingSide(start, end, t, halfSpan) || (exhibit.wallSide < 0 ? -1 : 1);
     return {
       center: { x: start.x + dx * t, y: start.y + dy * t },
       direction: { x: dx / length, y: dy / length },
-      normal: { x: -dy / length * exhibit.wallSide, y: dx / length * exhibit.wallSide },
+      normal: { x: -dy / length * side, y: dx / length * side },
+      side,
       length,
       start,
       end,
     };
+  }
+
+  function hasFloorAt(point) {
+    if (!isInsideWorld(point)) return false;
+    const cell = pointToCell(point);
+    return Boolean(state.floorMask[cell.y * GRID_SIZE + cell.x]);
+  }
+
+  // Returns 1 or -1 for the side of the wall segment (same sign convention as wallSide)
+  // that has more floor cells right next to it, or 0 when it is a tie.
+  function floorFacingSide(start, end, t, halfSpan) {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const length = Math.hypot(dx, dy);
+    if (!length) return 0;
+    const normal = { x: -dy / length, y: dx / length };
+    let score = 0;
+    for (const along of [-1, -0.5, 0, 0.5, 1]) {
+      const u = clamp(t + along * halfSpan, 0, 1);
+      const base = { x: start.x + dx * u, y: start.y + dy * u };
+      for (const distance of [WALL_THICKNESS / 2 + CELL_SIZE / 2, WALL_THICKNESS / 2 + CELL_SIZE * 1.5]) {
+        if (hasFloorAt({ x: base.x + normal.x * distance, y: base.y + normal.y * distance })) score++;
+        if (hasFloorAt({ x: base.x - normal.x * distance, y: base.y - normal.y * distance })) score--;
+      }
+    }
+    return Math.sign(score);
   }
 
   function modelCorners(exhibit) {
@@ -498,13 +530,15 @@
     const placement = mediaPlacement(exhibit);
     if (!placement) return [];
     const halfWidth = Math.min(exhibit.width / 2, placement.length / 2);
-    const halfDepth = 0.16;
-    return [
-      { x: placement.center.x - placement.direction.x * halfWidth - placement.normal.x * halfDepth, y: placement.center.y - placement.direction.y * halfWidth - placement.normal.y * halfDepth },
-      { x: placement.center.x + placement.direction.x * halfWidth - placement.normal.x * halfDepth, y: placement.center.y + placement.direction.y * halfWidth - placement.normal.y * halfDepth },
-      { x: placement.center.x + placement.direction.x * halfWidth + placement.normal.x * halfDepth, y: placement.center.y + placement.direction.y * halfWidth + placement.normal.y * halfDepth },
-      { x: placement.center.x - placement.direction.x * halfWidth + placement.normal.x * halfDepth, y: placement.center.y - placement.direction.y * halfWidth + placement.normal.y * halfDepth },
-    ];
+    // Drawn only on the side the work hangs on (from the wall's center line outward),
+    // so the plan shows which face of the wall it is on.
+    const near = 0;
+    const far = MEDIA_MARK_DEPTH;
+    const point = (along, out) => ({
+      x: placement.center.x + placement.direction.x * along + placement.normal.x * out,
+      y: placement.center.y + placement.direction.y * along + placement.normal.y * out,
+    });
+    return [point(-halfWidth, near), point(halfWidth, near), point(halfWidth, far), point(-halfWidth, far)];
   }
 
   function drawExhibit(context, exhibit, isPreview = false) {
@@ -525,7 +559,16 @@
     if (isPreview) context.setLineDash([6, 4]);
     context.fill();
     context.stroke();
-    const center = exhibit.type === "model" ? worldToScreen({ x: exhibit.x, y: exhibit.y }) : worldToScreen(mediaPlacement(exhibit).center);
+    let center;
+    if (exhibit.type === "model") {
+      center = worldToScreen({ x: exhibit.x, y: exhibit.y });
+    } else {
+      const placement = mediaPlacement(exhibit);
+      center = worldToScreen({
+        x: placement.center.x + placement.normal.x * MEDIA_MARK_DEPTH / 2,
+        y: placement.center.y + placement.normal.y * MEDIA_MARK_DEPTH / 2,
+      });
+    }
     context.setLineDash([]);
     context.fillStyle = "white";
     context.font = "800 9px Inter, sans-serif";
@@ -1020,6 +1063,10 @@
       exhibit.url = "";
       if (exhibit.type === "model") exhibit.collision = true;
       if (exhibit.type === "video") exhibit.autoplay = false;
+      if (exhibit.type !== "model") {
+        const placement = mediaPlacement(exhibit);
+        if (placement) exhibit.wallSide = placement.side;
+      }
       remember();
       state.exhibits.push(exhibit);
       state.selectedExhibitId = exhibit.id;
@@ -1186,7 +1233,7 @@
         x: placement.center.x - WORLD_SIZE / 2 + placement.normal.x * (WALL_THICKNESS / 2 + 0.025),
         z: placement.center.y - WORLD_SIZE / 2 + placement.normal.y * (WALL_THICKNESS / 2 + 0.025),
         directionX: placement.direction.x, directionZ: placement.direction.y,
-        side: exhibit.wallSide, width: Math.min(exhibit.width, placement.length), height: exhibit.height,
+        side: placement.side, width: Math.min(exhibit.width, placement.length), height: exhibit.height,
         mountingHeight: exhibit.mountingHeight, autoplay: Boolean(exhibit.autoplay),
       });
     }
@@ -1377,6 +1424,28 @@
       }
     }
 
+    // The niconico embed ignores ?autoplay=1, but with ?jsapi=1&playerId=... it accepts
+    // postMessage commands. Once the player reports "loadComplete", mute it (browsers only
+    // allow autoplay without a user gesture when muted) and start playback.
+    const NICO_ORIGIN = "https://embed.nicovideo.jp";
+    const NICO_PLAYER = 0;
+    const NICO_CONTROLLER = 1;
+    function startNiconicoAutoplay(iframe, playerId) {
+      const send = (eventName, data) => {
+        if (iframe.contentWindow) iframe.contentWindow.postMessage({ sourceConnectorType: NICO_CONTROLLER, playerId, eventName, data }, NICO_ORIGIN);
+      };
+      const onMessage = (event) => {
+        const message = event.data;
+        if (event.origin !== NICO_ORIGIN || !message || message.sourceConnectorType !== NICO_PLAYER || message.playerId !== playerId) return;
+        if (message.eventName !== "loadComplete") return;
+        window.removeEventListener("message", onMessage);
+        send("mute", { mute: true });
+        send("play");
+      };
+      window.addEventListener("message", onMessage);
+      scene.onDisposeObservable.add(() => window.removeEventListener("message", onMessage));
+    }
+
     let htmlRenderer = null;
     function createIframeVideo(exhibit, source) {
       if (typeof ADDONS === "undefined" || !ADDONS.HtmlMesh) {
@@ -1387,9 +1456,11 @@
       const htmlMesh = new ADDONS.HtmlMesh(scene, `html-${exhibit.id}`, { captureOnPointerEnter: false });
       const iframe = document.createElement("iframe");
       const auto = exhibit.autoplay ? 1 : 0;
+      const nicoPlayerId = `museum-${exhibit.id}`;
       iframe.src = source.kind === "youtube"
         ? `https://www.youtube.com/embed/${encodeURIComponent(source.id)}?enablejsapi=1&playsinline=1&autoplay=${auto}&mute=${auto}&rel=0`
-        : `https://embed.nicovideo.jp/watch/${encodeURIComponent(source.id)}${exhibit.autoplay ? "?autoplay=1" : ""}`;
+        : `https://embed.nicovideo.jp/watch/${encodeURIComponent(source.id)}?jsapi=1&playerId=${encodeURIComponent(nicoPlayerId)}`;
+      if (source.kind === "niconico" && exhibit.autoplay) startNiconicoAutoplay(iframe, nicoPlayerId);
       iframe.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
       iframe.referrerPolicy = "strict-origin-when-cross-origin";
       iframe.setAttribute("allowfullscreen", "");
