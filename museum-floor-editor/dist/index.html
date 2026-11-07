@@ -12,7 +12,7 @@
       <header class="app-header">
         <div class="brand">
           <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
-          <div><h1>Museum Floor Editor</h1><p>PHASE 01 — FLOOR PLAN</p></div>
+          <div><h1>Museum Floor Editor</h1><p>PHASE 02 — EXHIBITION</p></div>
         </div>
         <div class="header-actions" aria-label="ファイルと出力">
           <div class="history-actions">
@@ -39,6 +39,32 @@
               <button class="tool-button" type="button" data-tool="fill"><span class="tool-icon icon-fill" aria-hidden="true"></span><span><strong>床を塗る</strong><small>閉領域をクリック</small></span><kbd>G</kbd></button>
               <button class="tool-button" type="button" data-tool="erase"><span class="tool-icon icon-erase" aria-hidden="true"></span><span><strong>消去</strong><small>壁または床を削除</small></span><kbd>E</kbd></button>
             </div>
+          </section>
+
+          <section class="panel-section">
+            <h2>展示物</h2>
+            <div class="tool-list" role="toolbar" aria-label="展示物ツール">
+              <button class="tool-button" type="button" data-tool="model"><span class="tool-icon icon-model" aria-hidden="true"></span><span><strong>3Dオブジェクト</strong><small>床に矩形を描く</small></span><kbd>M</kbd></button>
+              <button class="tool-button" type="button" data-tool="image"><span class="tool-icon icon-image" aria-hidden="true"></span><span><strong>画像</strong><small>通常壁に沿ってドラッグ</small></span><kbd>I</kbd></button>
+              <button class="tool-button" type="button" data-tool="video"><span class="tool-icon icon-video" aria-hidden="true"></span><span><strong>動画</strong><small>通常壁に沿ってドラッグ</small></span><kbd>O</kbd></button>
+            </div>
+          </section>
+
+          <section id="exhibitProperties" class="panel-section inspector" hidden>
+            <div class="inspector-heading"><h2>選択中の展示物</h2><span id="exhibitTypeBadge" class="type-badge">MODEL</span></div>
+            <label class="field"><span>名前</span><input id="exhibitName" type="text" maxlength="80" /></label>
+            <label class="field"><span>URL</span><textarea id="exhibitUrl" rows="3" spellcheck="false" placeholder="https://..."></textarea></label>
+            <div class="field-grid">
+              <label class="field"><span>幅 (m)</span><input id="exhibitWidth" type="number" min="0.25" max="20" step="0.25" /></label>
+              <label class="field"><span>高さ (m)</span><input id="exhibitHeight" type="number" min="0.25" max="10" step="0.25" /></label>
+              <label class="field model-only"><span>奥行 (m)</span><input id="exhibitDepth" type="number" min="0.25" max="20" step="0.25" /></label>
+              <label class="field model-only"><span>回転 (°)</span><input id="exhibitRotation" type="number" min="-180" max="180" step="5" /></label>
+              <label class="field wall-media-only"><span>中心高 (m)</span><input id="exhibitMountingHeight" type="number" min="0.25" max="5" step="0.1" /></label>
+            </div>
+            <label class="toggle-row model-only"><input id="exhibitCollision" type="checkbox" /><span>矩形の辺に当たり判定を作る</span></label>
+            <label class="toggle-row video-only"><input id="exhibitAutoplay" type="checkbox" /><span>自動再生（ミュート）</span></label>
+            <p id="videoModeHint" class="hint video-only">OFFの場合は動画へ近づいてEキーで操作します。</p>
+            <button id="deleteExhibitButton" class="text-button danger inspector-delete" type="button">この展示物を削除</button>
           </section>
 
           <section class="panel-section">
@@ -83,7 +109,9 @@
 
           <section id="previewView" class="view" aria-label="3Dプレビュー">
             <canvas id="previewCanvas"></canvas>
-            <div class="preview-overlay"><strong>クリックして歩く</strong><span>WASD / 矢印：移動　マウス：視点　Esc：解除</span></div>
+            <div class="preview-overlay"><strong>クリックして歩く</strong><span>WASD / 矢印：移動　E：動画操作　Esc：解除</span></div>
+            <div id="interactionPrompt" class="interaction-prompt" hidden><strong>E</strong><span>動画を操作</span></div>
+            <button id="interactionExit" class="interaction-exit" type="button" hidden>展示に戻る</button>
             <div id="emptyPreview" class="empty-preview"><div class="empty-preview-icon" aria-hidden="true"></div><h2>まだ3D空間はありません</h2><p>壁で領域を閉じ、床ツールで塗りつぶしてください。</p></div>
           </section>
 
@@ -95,6 +123,8 @@
     </div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script src="https://cdn.babylonjs.com/babylon.js"></script>
+    <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/babylonjs-addons@9.32.0/babylonjs.addons.min.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>
