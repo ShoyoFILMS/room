@@ -92,6 +92,15 @@ kbd { min-width: 21px; padding: 2px 5px; color: #81796f; text-align: center; bac
 .dimensions dl div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 2px; border-bottom: 1px dotted #ddd5ca; font-size: 10px; }
 .dimensions dt { color: #7e776d; }
 .dimensions dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 700; }
+.dimensions dl div { align-items: center; }
+.setting-input { width: 72px; padding: 4px 6px; color: var(--ink); background: white; border: 1px solid #d8cfc2; border-radius: 5px; font: inherit; font-weight: 700; text-align: right; outline: none; }
+.setting-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgb(191 91 54 / 12%); }
+.code-input { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace !important; font-size: 10px; white-space: pre; tab-size: 2; }
+.hint code { padding: 0 2px; background: #eee8de; border-radius: 3px; font-size: 8.5px; }
+.icon-link::before { content: ""; position: absolute; inset: 5px 3px 3px; background: linear-gradient(135deg, #8fc0e6, #2f7fbf); border: 1px solid #1f5f94; }
+.icon-link::after { content: "↗"; position: absolute; top: 4px; left: 6px; color: white; font-size: 13px; font-weight: 900; line-height: 1; }
+.icon-interaction::before { content: ""; position: absolute; inset: 5px 3px 3px; background: linear-gradient(135deg, #f1cf7d, #d39b2a); border: 1px solid #9a6d12; }
+.icon-interaction::after { content: "JS"; position: absolute; top: 9px; left: 5px; color: #4a3305; font-size: 8px; font-weight: 900; line-height: 1; }
 .panel-bottom { margin-top: auto; margin-bottom: 0; padding-bottom: 0; border-bottom: 0; }
 .start-position-button { margin-bottom: 5px; }
 .start-status { margin: 0 8px 13px 40px; color: #8a8378; font-size: 9px; font-variant-numeric: tabular-nums; }
@@ -120,6 +129,9 @@ kbd { min-width: 21px; padding: 2px 5px; color: #81796f; text-align: center; bac
 .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
 .toggle-row { display: flex; align-items: center; gap: 7px; margin: 3px 0 9px; color: #5f5951; font-size: 9px; font-weight: 700; cursor: pointer; }
 .toggle-row input { accent-color: var(--accent); }
+.range-field > span { display: flex; justify-content: space-between; align-items: baseline; }
+.range-field output { color: var(--ink); font-variant-numeric: tabular-nums; }
+.field .range-field input, .range-field input[type="range"] { padding: 0; border: 0; background: transparent; box-shadow: none; accent-color: var(--accent); }
 .inspector-delete { margin-top: 4px; border-top: 1px solid #e1d7ca; border-radius: 0; }
 
 .workspace { position: relative; display: grid; grid-template-rows: 43px minmax(0, 1fr) 28px; min-width: 0; min-height: 0; background: var(--paper-deep); }
@@ -141,6 +153,15 @@ kbd { min-width: 21px; padding: 2px 5px; color: #81796f; text-align: center; bac
 .interaction-prompt span { font-size: 10px; font-weight: 700; }
 .interaction-exit { position: absolute; z-index: 30; top: 14px; right: 14px; padding: 9px 13px; color: white; background: var(--accent); border: 1px solid var(--accent-dark); border-radius: 7px; font-size: 10px; font-weight: 800; cursor: pointer; }
 .interaction-exit[hidden] { display: none; }
+.start-screen { position: absolute; z-index: 40; inset: 0; display: grid; place-items: center; padding: 16px; background: rgb(20 19 18 / 58%); backdrop-filter: blur(3px); }
+.start-screen[hidden] { display: none; }
+.start-card { width: min(340px, 100%); padding: 22px 22px 20px; color: #f4f1ea; text-align: center; background: rgb(28 27 25 / 92%); border: 1px solid rgb(255 255 255 / 14%); border-radius: 10px; box-shadow: 0 18px 40px rgb(0 0 0 / 30%); }
+.start-card h2 { margin: 0 0 6px; font-family: Georgia, serif; font-size: 18px; font-weight: 500; }
+.start-card p { margin: 0 0 16px; color: #bebbb5; font-size: 10px; }
+.start-actions { display: grid; gap: 8px; }
+.start-button { padding: 10px 14px; color: #f4f1ea; background: transparent; border: 1px solid rgb(255 255 255 / 30%); border-radius: 7px; font-size: 11px; font-weight: 800; cursor: pointer; }
+.start-button.primary { color: white; background: var(--accent); border-color: var(--accent-dark); }
+.start-button:hover { filter: brightness(1.08); }
 .canvas-help, .preview-overlay { position: absolute; z-index: 2; pointer-events: none; }
 .canvas-help { right: 14px; bottom: 13px; display: flex; gap: 6px; }
 .canvas-help span { padding: 5px 8px; color: #766f65; background: rgb(251 250 247 / 86%); border: 1px solid rgb(205 196 184 / 78%); border-radius: 5px; font-size: 8px; box-shadow: 0 2px 6px rgb(52 45 36 / 7%); }

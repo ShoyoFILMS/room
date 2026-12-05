@@ -4,11 +4,31 @@
   const WORLD_SIZE = 20;
   const CELL_SIZE = 0.25;
   const GRID_SIZE = Math.round(WORLD_SIZE / CELL_SIZE);
-  const WALL_HEIGHT = 3;
-  const WALL_THICKNESS = 0.15;
+  const DEFAULT_WALL_HEIGHT = 3;
+  const DEFAULT_WALL_THICKNESS = 0.15;
+  const WALL_HEIGHT_MIN = 1;
+  const WALL_HEIGHT_MAX = 10;
+  const WALL_THICKNESS_MIN = 0.05;
+  const WALL_THICKNESS_MAX = 1;
+  // Half of the visitor's collision width (camera ellipsoid radius 0.35) minus a little slack.
+  const PLAYER_RADIUS = 0.345;
+  const DEFAULT_WALK_SPEED = 1.3;
+  const WALK_SPEED_MIN = 0.5;
+  const WALK_SPEED_MAX = 5;
+  // Exhibits placed as a rectangle on the floor (the rest hang on walls).
+  const FLOOR_TYPES = ["model", "link", "interaction"];
+  const EXHIBIT_TYPES = ["model", "image", "video", "link", "interaction"];
+  const EXHIBIT_NAMES = { model: "3Dオブジェクト", image: "画像", video: "動画", link: "リンク", interaction: "インタラクション" };
+  const EXHIBIT_BADGES = { model: "MODEL", image: "IMAGE", video: "VIDEO", link: "LINK", interaction: "SCRIPT" };
+  const EXHIBIT_COLORS = { model: "#6f58a8", image: "#347e91", video: "#a94f58", link: "#2f7fbf", interaction: "#b9831c" };
+  const DEFAULT_FLOOR_ITEM_HEIGHT = { model: 1.5, link: 2, interaction: 1 };
   const FLOOR_THICKNESS = 0.08;
   const HISTORY_LIMIT = 80;
   const MEDIA_MARK_DEPTH = 0.3;
+  const DEFAULT_VIDEO_VOLUME = 1;
+  const DEFAULT_HEARING_DISTANCE = 6;
+  const HEARING_DISTANCE_MIN = 1;
+  const HEARING_DISTANCE_MAX = 20;
 
   const planCanvas = document.getElementById("planCanvas");
   const previewCanvas = document.getElementById("previewCanvas");
@@ -26,6 +46,10 @@
     floorMask: new Uint8Array(GRID_SIZE * GRID_SIZE),
     playerStart: null,
     exhibits: [],
+    // Space settings: every solid wall uses these unless it has its own height / thickness.
+    wallHeight: DEFAULT_WALL_HEIGHT,
+    wallThickness: DEFAULT_WALL_THICKNESS,
+    walkSpeed: DEFAULT_WALK_SPEED,
     selectedId: null,
     selectedExhibitId: null,
     drawing: null,
@@ -50,6 +74,10 @@
   let previewScene = null;
   let previewInteractions = [];
   let activeInteraction = null;
+  let previewStartPlayback = null;
+  let previewPlaybackStarted = false;
+  let previewInteractionDistance = null;
+  const previewStartScreen = document.getElementById("previewStart");
   let idCounter = 1;
 
   const toolNames = {
@@ -63,7 +91,21 @@
     model: "3Dオブジェクトツール",
     image: "画像ツール",
     video: "動画ツール",
+    link: "リンクツール",
+    interaction: "インタラクションツール",
   };
+
+  function isFloorItem(item) {
+    return FLOOR_TYPES.includes(item.type);
+  }
+
+  // Link targets: http(s) URLs or relative paths only (no javascript:, data:, ...).
+  function safeLinkUrl(url) {
+    const value = String(url || "").trim();
+    const scheme = value.match(/^([a-z][a-z0-9+.-]*):/i);
+    if (scheme && !/^https?$/i.test(scheme[1])) return "";
+    return value;
+  }
 
   function createId() {
     return `boundary-${Date.now().toString(36)}-${idCounter++}`;
@@ -86,6 +128,9 @@
       floorMask: Array.from(state.floorMask),
       playerStart: state.playerStart ? { ...state.playerStart } : null,
       exhibits: cloneExhibits(),
+      wallHeight: state.wallHeight,
+      wallThickness: state.wallThickness,
+      walkSpeed: state.walkSpeed,
     };
   }
 
@@ -97,10 +142,26 @@
     }
     state.playerStart = data.playerStart ? { ...data.playerStart } : null;
     state.exhibits = cloneExhibits(data.exhibits || []);
+    state.wallHeight = data.wallHeight || DEFAULT_WALL_HEIGHT;
+    state.wallThickness = data.wallThickness || DEFAULT_WALL_THICKNESS;
+    state.walkSpeed = data.walkSpeed || DEFAULT_WALK_SPEED;
     state.selectedId = null;
     state.selectedExhibitId = null;
     renderPlan();
     updateStatus();
+  }
+
+  // Effective size of a wall: its own value when set, otherwise the space setting.
+  function wallHeightOf(boundary) {
+    return boundary && Number.isFinite(boundary.height) ? boundary.height : state.wallHeight;
+  }
+
+  function wallThicknessOf(boundary) {
+    return boundary && Number.isFinite(boundary.thickness) ? boundary.thickness : state.wallThickness;
+  }
+
+  function maxSolidWallThickness() {
+    return state.boundaries.reduce((maximum, boundary) => (boundary.kind === "solid" ? Math.max(maximum, wallThicknessOf(boundary)) : maximum), state.wallThickness);
   }
 
   function remember() {
@@ -183,6 +244,86 @@
     startStatus.classList.toggle("is-set", Boolean(state.playerStart && startValid));
     startStatus.classList.toggle("is-invalid", Boolean(state.playerStart && !startValid));
     updateExhibitInspector();
+    updateWallInspector();
+    updateSpaceSettings();
+  }
+
+  function selectedBoundary() {
+    return state.boundaries.find((item) => item.id === state.selectedId) || null;
+  }
+
+  function updateWallInspector() {
+    const inspector = document.getElementById("wallProperties");
+    const boundary = selectedBoundary();
+    inspector.hidden = !boundary;
+    if (!boundary) return;
+    const solid = boundary.kind === "solid";
+    const badge = document.getElementById("wallKindBadge");
+    badge.textContent = solid ? "通常壁" : "透明壁";
+    badge.style.background = solid ? "#76503b" : "#278e98";
+    document.getElementById("wallHeightInput").value = wallHeightOf(boundary);
+    document.getElementById("wallThicknessInput").value = wallThicknessOf(boundary);
+    inspector.querySelectorAll(".solid-wall-only").forEach((element) => { element.hidden = !solid; });
+    inspector.querySelectorAll(".transparent-wall-only").forEach((element) => { element.hidden = solid; });
+  }
+
+  function updateSpaceSettings() {
+    const height = document.getElementById("globalWallHeight");
+    const thickness = document.getElementById("globalWallThickness");
+    if (document.activeElement !== height) height.value = state.wallHeight;
+    if (document.activeElement !== thickness) thickness.value = state.wallThickness;
+    const walkSpeed = document.getElementById("globalWalkSpeed");
+    if (document.activeElement !== walkSpeed) walkSpeed.value = state.walkSpeed;
+  }
+
+  const WALL_SIZE_FIELDS = {
+    height: { label: "高さ", key: "wallHeight", min: WALL_HEIGHT_MIN, max: WALL_HEIGHT_MAX },
+    thickness: { label: "厚さ", key: "wallThickness", min: WALL_THICKNESS_MIN, max: WALL_THICKNESS_MAX },
+  };
+
+  // Space setting changed: walls with their own value are asked about, and on OK they
+  // drop that value so they follow the new setting. Cancel leaves everything unchanged.
+  function commitGlobalWallSize(field, rawValue) {
+    const config = WALL_SIZE_FIELDS[field];
+    const value = Math.round(clamp(Number(rawValue) || state[config.key], config.min, config.max) * 100) / 100;
+    if (value === state[config.key]) {
+      updateSpaceSettings();
+      return;
+    }
+    const customized = state.boundaries.filter((boundary) => Number.isFinite(boundary[field]));
+    if (customized.length && !window.confirm(`壁の${config.label}を個別に設定した壁が${customized.length}本あります。\nそれらの壁も含めて、すべての壁の${config.label}を ${value} m に変更してよいですか？`)) {
+      document.getElementById(field === "height" ? "globalWallHeight" : "globalWallThickness").value = state[config.key];
+      return;
+    }
+    remember();
+    state[config.key] = value;
+    customized.forEach((boundary) => { delete boundary[field]; });
+    renderPlan();
+    updateStatus();
+    showToast(`壁の${config.label}を ${value} m にしました`);
+  }
+
+  function commitWalkSpeed(rawValue) {
+    const value = Math.round(clamp(Number(rawValue) || state.walkSpeed, WALK_SPEED_MIN, WALK_SPEED_MAX) * 10) / 10;
+    if (value === state.walkSpeed) {
+      updateSpaceSettings();
+      return;
+    }
+    remember();
+    state.walkSpeed = value;
+    updateStatus();
+    showToast(`歩く速度を ${value} m/s にしました`);
+  }
+
+  function commitWallSize(field, rawValue) {
+    const boundary = selectedBoundary();
+    if (!boundary || boundary.kind !== "solid") return;
+    const config = WALL_SIZE_FIELDS[field];
+    const value = Math.round(clamp(Number(rawValue) || state[config.key], config.min, config.max) * 100) / 100;
+    remember();
+    boundary[field] = value;
+    renderPlan();
+    updateStatus();
   }
 
   function selectedExhibit() {
@@ -194,23 +335,51 @@
     const exhibit = selectedExhibit();
     inspector.hidden = !exhibit;
     if (!exhibit) return;
-    const labels = { model: "MODEL", image: "IMAGE", video: "VIDEO" };
-    const colors = { model: "#6f58a8", image: "#347e91", video: "#a94f58" };
     const badge = document.getElementById("exhibitTypeBadge");
-    badge.textContent = labels[exhibit.type];
-    badge.style.background = colors[exhibit.type];
+    badge.textContent = EXHIBIT_BADGES[exhibit.type];
+    badge.style.background = EXHIBIT_COLORS[exhibit.type];
     document.getElementById("exhibitName").value = exhibit.name || "";
     document.getElementById("exhibitUrl").value = exhibit.url || "";
+    document.getElementById("exhibitUrlLabel").textContent = exhibit.type === "link" ? "リンク先 (URL)" : "URL";
+    document.getElementById("exhibitNewTab").checked = Boolean(exhibit.newTab);
+    document.getElementById("exhibitAutoJump").checked = exhibit.autoJump !== false;
+    document.getElementById("exhibitShowArea").checked = exhibit.showArea !== false;
+    document.getElementById("exhibitScript").value = exhibit.script || "";
     document.getElementById("exhibitWidth").value = exhibit.width;
     document.getElementById("exhibitHeight").value = exhibit.height;
     document.getElementById("exhibitDepth").value = exhibit.depth || 0.25;
     document.getElementById("exhibitRotation").value = exhibit.rotation || 0;
     document.getElementById("exhibitMountingHeight").value = exhibit.mountingHeight || 1.5;
+    if (exhibit.type === "image") {
+      document.getElementById("exhibitAngle").value = imageAngle(exhibit);
+      updateRangeOutputs();
+    }
     document.getElementById("exhibitCollision").checked = Boolean(exhibit.collision);
+    document.getElementById("exhibitTransparent").checked = Boolean(exhibit.transparent);
+    document.getElementById("exhibitFlat").checked = Boolean(exhibit.flat);
     document.getElementById("exhibitAutoplay").checked = Boolean(exhibit.autoplay);
+    if (exhibit.type === "video") {
+      const playback = videoPlaybackFields(exhibit);
+      document.getElementById("exhibitLoop").checked = playback.loop;
+      document.getElementById("exhibitVolume").value = Math.round(playback.volume * 100);
+      document.getElementById("exhibitHearingDistance").value = playback.hearingDistance;
+      updateRangeOutputs();
+    }
     inspector.querySelectorAll(".model-only").forEach((element) => { element.hidden = exhibit.type !== "model"; });
-    inspector.querySelectorAll(".wall-media-only").forEach((element) => { element.hidden = exhibit.type === "model"; });
+    inspector.querySelectorAll(".floor-only").forEach((element) => { element.hidden = !isFloorItem(exhibit); });
+    inspector.querySelectorAll(".wall-media-only").forEach((element) => { element.hidden = isFloorItem(exhibit); });
+    inspector.querySelectorAll(".url-field").forEach((element) => { element.hidden = exhibit.type === "interaction"; });
+    inspector.querySelectorAll(".link-only").forEach((element) => { element.hidden = exhibit.type !== "link"; });
+    inspector.querySelectorAll(".interaction-only").forEach((element) => { element.hidden = exhibit.type !== "interaction"; });
+    inspector.querySelectorAll(".trigger-only").forEach((element) => { element.hidden = !["link", "interaction"].includes(exhibit.type); });
     inspector.querySelectorAll(".video-only").forEach((element) => { element.hidden = exhibit.type !== "video"; });
+    inspector.querySelectorAll(".image-only").forEach((element) => { element.hidden = exhibit.type !== "image"; });
+  }
+
+  function updateRangeOutputs() {
+    document.getElementById("exhibitVolumeValue").textContent = `${document.getElementById("exhibitVolume").value}%`;
+    document.getElementById("exhibitHearingDistanceValue").textContent = `${Number(document.getElementById("exhibitHearingDistance").value).toFixed(1)} m`;
+    document.getElementById("exhibitAngleValue").textContent = `${Number(document.getElementById("exhibitAngle").value).toFixed(1)}°`;
   }
 
   function resizePlanCanvas() {
@@ -372,7 +541,7 @@
     context.lineJoin = "round";
     if (selected) {
       context.strokeStyle = "#e3a526";
-      context.lineWidth = Math.max(7, WALL_THICKNESS * state.view.scale + 6);
+      context.lineWidth = Math.max(7, wallThicknessOf(boundary) * state.view.scale + 6);
       context.setLineDash([]);
       context.beginPath();
       context.moveTo(points[0].x, points[0].y);
@@ -381,7 +550,7 @@
     }
 
     context.strokeStyle = boundary.kind === "transparent" ? "#278e98" : "#76503b";
-    context.lineWidth = Math.max(3, WALL_THICKNESS * state.view.scale);
+    context.lineWidth = Math.max(3, wallThicknessOf(boundary) * state.view.scale);
     context.setLineDash(boundary.kind === "transparent" ? [8, 6] : []);
     context.beginPath();
     context.moveTo(points[0].x, points[0].y);
@@ -443,10 +612,10 @@
     return { t, point: projected, distance: Math.hypot(point.x - projected.x, point.y - projected.y), side: cross >= 0 ? 1 : -1 };
   }
 
-  function nearestSolidWall(point, maximumDistance = 0.8) {
+  function nearestSolidWall(point, maximumDistance = 0.8, includeTransparent = false) {
     let best = null;
     for (const boundary of state.boundaries) {
-      if (boundary.kind !== "solid") continue;
+      if (boundary.kind !== "solid" && !(includeTransparent && boundary.kind === "transparent")) continue;
       for (let segmentIndex = 1; segmentIndex < boundary.points.length; segmentIndex++) {
         const start = boundary.points[segmentIndex - 1];
         const end = boundary.points[segmentIndex];
@@ -460,8 +629,10 @@
   }
 
   function mediaPlacement(exhibit) {
-    const boundary = state.boundaries.find((item) => item.id === exhibit.wallId && item.kind === "solid");
+    const boundary = state.boundaries.find((item) => item.id === exhibit.wallId);
     if (!boundary) return null;
+    // Images may hang on a transparent wall too; videos stay on solid walls only.
+    if (boundary.kind !== "solid" && !(exhibit.type === "image" && boundary.kind === "transparent")) return null;
     const start = boundary.points[exhibit.segmentIndex];
     const end = boundary.points[exhibit.segmentIndex + 1];
     if (!start || !end) return null;
@@ -473,16 +644,37 @@
     const halfSpan = Math.min(exhibit.width || 0, length) / length / 2;
     // Hang on the side that has floor. Only when floor is on both sides (a partition) or
     // on neither does the side chosen at placement time (wallSide) decide.
-    const side = floorFacingSide(start, end, t, halfSpan) || (exhibit.wallSide < 0 ? -1 : 1);
+    const thickness = boundary.kind === "solid" ? wallThicknessOf(boundary) : 0;
+    const side = floorFacingSide(start, end, t, halfSpan, thickness) || (exhibit.wallSide < 0 ? -1 : 1);
     return {
       center: { x: start.x + dx * t, y: start.y + dy * t },
       direction: { x: dx / length, y: dy / length },
       normal: { x: -dy / length * side, y: dx / length * side },
       side,
+      thickness,
+      wallHeight: wallHeightOf(boundary),
       length,
       start,
       end,
     };
+  }
+
+  // Normalized loop / volume / hearing-distance settings of a video exhibit. Missing values
+  // (data saved before these settings existed) fall back to the defaults.
+  function videoPlaybackFields(item) {
+    const volume = Number(item.volume);
+    const hearingDistance = Number(item.hearingDistance);
+    return {
+      loop: Boolean(item.loop),
+      volume: Number.isFinite(volume) ? clamp(volume, 0, 1) : DEFAULT_VIDEO_VOLUME,
+      hearingDistance: Number.isFinite(hearingDistance) ? clamp(hearingDistance, HEARING_DISTANCE_MIN, HEARING_DISTANCE_MAX) : DEFAULT_HEARING_DISTANCE,
+    };
+  }
+
+  // Rotation of a wall image in degrees (0 = upright, + = clockwise), rounded to 0.1.
+  function imageAngle(item) {
+    const angle = Number(item.angle);
+    return Number.isFinite(angle) ? Math.round(clamp(angle, -180, 180) * 10) / 10 : 0;
   }
 
   function hasFloorAt(point) {
@@ -493,7 +685,7 @@
 
   // Returns 1 or -1 for the side of the wall segment (same sign convention as wallSide)
   // that has more floor cells right next to it, or 0 when it is a tie.
-  function floorFacingSide(start, end, t, halfSpan) {
+  function floorFacingSide(start, end, t, halfSpan, thickness) {
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const length = Math.hypot(dx, dy);
@@ -503,7 +695,7 @@
     for (const along of [-1, -0.5, 0, 0.5, 1]) {
       const u = clamp(t + along * halfSpan, 0, 1);
       const base = { x: start.x + dx * u, y: start.y + dy * u };
-      for (const distance of [WALL_THICKNESS / 2 + CELL_SIZE / 2, WALL_THICKNESS / 2 + CELL_SIZE * 1.5]) {
+      for (const distance of [thickness / 2 + CELL_SIZE / 2, thickness / 2 + CELL_SIZE * 1.5]) {
         if (hasFloorAt({ x: base.x + normal.x * distance, y: base.y + normal.y * distance })) score++;
         if (hasFloorAt({ x: base.x - normal.x * distance, y: base.y - normal.y * distance })) score--;
       }
@@ -542,12 +734,12 @@
   }
 
   function drawExhibit(context, exhibit, isPreview = false) {
-    const corners = exhibit.type === "model" ? modelCorners(exhibit) : mediaCorners(exhibit);
+    const corners = isFloorItem(exhibit) ? modelCorners(exhibit) : mediaCorners(exhibit);
     if (corners.length < 4) return;
     const screenCorners = corners.map(worldToScreen);
     const selected = !isPreview && state.selectedExhibitId === exhibit.id;
-    const colors = { model: "rgba(111, 88, 168, .62)", image: "rgba(52, 126, 145, .70)", video: "rgba(169, 79, 88, .72)" };
-    const strokes = { model: "#543d88", image: "#246274", video: "#843740" };
+    const colors = { model: "rgba(111, 88, 168, .62)", image: "rgba(52, 126, 145, .70)", video: "rgba(169, 79, 88, .72)", link: "rgba(47, 127, 191, .62)", interaction: "rgba(211, 155, 42, .66)" };
+    const strokes = { model: "#543d88", image: "#246274", video: "#843740", link: "#1f5f94", interaction: "#9a6d12" };
     context.save();
     context.beginPath();
     context.moveTo(screenCorners[0].x, screenCorners[0].y);
@@ -560,7 +752,7 @@
     context.fill();
     context.stroke();
     let center;
-    if (exhibit.type === "model") {
+    if (isFloorItem(exhibit)) {
       center = worldToScreen({ x: exhibit.x, y: exhibit.y });
     } else {
       const placement = mediaPlacement(exhibit);
@@ -574,7 +766,8 @@
     context.font = "800 9px Inter, sans-serif";
     context.textAlign = "center";
     context.textBaseline = "middle";
-    context.fillText(exhibit.type === "model" ? "3D" : exhibit.type === "image" ? "IMG" : "▶", center.x, center.y);
+    const marks = { model: "3D", image: "IMG", video: "▶", link: "LINK", interaction: "JS" };
+    context.fillText(marks[exhibit.type], center.x, center.y);
     context.restore();
   }
 
@@ -592,7 +785,7 @@
   function hitExhibit(point) {
     for (let index = state.exhibits.length - 1; index >= 0; index--) {
       const exhibit = state.exhibits[index];
-      const polygon = exhibit.type === "model" ? modelCorners(exhibit) : mediaCorners(exhibit);
+      const polygon = isFloorItem(exhibit) ? modelCorners(exhibit) : mediaCorners(exhibit);
       if (polygon.length && pointInPolygon(point, polygon)) return exhibit;
     }
     return null;
@@ -646,9 +839,9 @@
     if (!state.playerStart || !isInsideWorld(state.playerStart)) return false;
     const cell = pointToCell(state.playerStart);
     if (!state.floorMask[cell.y * GRID_SIZE + cell.x]) return false;
-    const minimumWallDistance = 0.42;
     for (const boundary of state.boundaries) {
       if (boundary.kind !== "solid") continue;
+      const minimumWallDistance = PLAYER_RADIUS + wallThicknessOf(boundary) / 2;
       for (let index = 1; index < boundary.points.length; index++) {
         if (distanceToSegment(state.playerStart, boundary.points[index - 1], boundary.points[index]) < minimumWallDistance) return false;
       }
@@ -679,8 +872,10 @@
           showToast(`${exhibit.name || "3Dオブジェクト"}を床の上に配置してください`, true);
           return false;
         }
+      } else if (isFloorItem(exhibit)) {
+        continue;
       } else if (!mediaPlacement(exhibit)) {
-        showToast(`${exhibit.name || "壁掛け作品"}を通常壁に配置し直してください`, true);
+        showToast(`${exhibit.name || "壁掛け作品"}を壁に配置し直してください`, true);
         return false;
       }
     }
@@ -868,21 +1063,21 @@
       showToast(isPlayerStartValid() ? "開始位置を設定しました" : "床を作成した場所に開始位置を置いてください", !isPlayerStartValid());
       return;
     }
-    if (state.tool === "model") {
+    if (FLOOR_TYPES.includes(state.tool)) {
       const start = snapToCellCenter(rawWorld);
       state.drawing = {
-        tool: "model",
+        tool: state.tool,
         start,
-        exhibitPreview: { id: "preview", type: "model", x: start.x, y: start.y, width: CELL_SIZE, depth: CELL_SIZE, height: 1.5, rotation: 0 },
+        exhibitPreview: { id: "preview", type: state.tool, x: start.x, y: start.y, width: CELL_SIZE, depth: CELL_SIZE, height: DEFAULT_FLOOR_ITEM_HEIGHT[state.tool], rotation: 0 },
       };
       planCanvas.setPointerCapture(event.pointerId);
       renderPlan();
       return;
     }
     if (["image", "video"].includes(state.tool)) {
-      const wall = nearestSolidWall(rawWorld);
+      const wall = nearestSolidWall(rawWorld, 0.8, state.tool === "image");
       if (!wall) {
-        showToast("通常壁の近くからドラッグしてください", true);
+        showToast(state.tool === "image" ? "壁の近くからドラッグしてください" : "通常壁の近くからドラッグしてください", true);
         return;
       }
       state.drawing = {
@@ -921,7 +1116,7 @@
       if (exhibit) {
         state.selectedExhibitId = exhibit.id;
         state.selectedId = null;
-        if (exhibit.type === "model") {
+        if (isFloorItem(exhibit)) {
           state.dragging = {
             kind: "exhibit", id: exhibit.id, start: snapToCellCenter(rawWorld),
             original: { x: exhibit.x, y: exhibit.y }, historySaved: false,
@@ -1001,7 +1196,7 @@
     }
 
     if (!state.drawing || !isInsideWorld(rawWorld)) return;
-    if (state.drawing.tool === "model") {
+    if (FLOOR_TYPES.includes(state.drawing.tool)) {
       const point = snapToCellCenter(rawWorld);
       const start = state.drawing.start;
       const left = Math.min(start.x, point.x);
@@ -1059,11 +1254,14 @@
     if (state.drawing.exhibitPreview) {
       const exhibit = { ...state.drawing.exhibitPreview };
       exhibit.id = `exhibit-${Date.now().toString(36)}-${idCounter++}`;
-      exhibit.name = exhibit.type === "model" ? "3Dオブジェクト" : exhibit.type === "image" ? "画像" : "動画";
+      exhibit.name = EXHIBIT_NAMES[exhibit.type];
       exhibit.url = "";
       if (exhibit.type === "model") exhibit.collision = true;
-      if (exhibit.type === "video") exhibit.autoplay = false;
-      if (exhibit.type !== "model") {
+      if (exhibit.type === "link") Object.assign(exhibit, { newTab: false, autoJump: true, showArea: true });
+      if (exhibit.type === "interaction") Object.assign(exhibit, { script: "", showArea: true });
+      if (exhibit.type === "video") Object.assign(exhibit, { autoplay: false, loop: false, volume: DEFAULT_VIDEO_VOLUME, hearingDistance: DEFAULT_HEARING_DISTANCE });
+      if (exhibit.type === "image") Object.assign(exhibit, { transparent: false, flat: false });
+      if (!isFloorItem(exhibit)) {
         const placement = mediaPlacement(exhibit);
         if (placement) exhibit.wallSide = placement.side;
       }
@@ -1074,7 +1272,7 @@
       state.drawing = null;
       renderPlan();
       updateStatus();
-      showToast(`${exhibit.name}を配置しました。URLを設定してください`);
+      showToast(exhibit.type === "interaction" ? `${exhibit.name}を配置しました。JavaScriptを設定してください` : `${exhibit.name}を配置しました。URLを設定してください`);
       return;
     }
 
@@ -1180,6 +1378,8 @@
         segments.push({
           start: { x: start.x - WORLD_SIZE / 2, z: start.y - WORLD_SIZE / 2 },
           end: { x: end.x - WORLD_SIZE / 2, z: end.y - WORLD_SIZE / 2 },
+          height: wallHeightOf(boundary),
+          thickness: wallThicknessOf(boundary),
         });
       }
     }
@@ -1195,7 +1395,7 @@
       const end = corners[(index + 1) % corners.length];
       const midpoint = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
       const edgeLength = Math.hypot(end.x - start.x, end.y - start.y);
-      const nearbyWall = nearestSolidWall(midpoint, 0.32);
+      const nearbyWall = nearestSolidWall(midpoint, maxSolidWallThickness() / 2 + 0.245);
       let facesWall = false;
       if (nearbyWall && edgeLength > 0.001) {
         const wallLength = Math.hypot(nearbyWall.end.x - nearbyWall.start.x, nearbyWall.end.y - nearbyWall.start.y);
@@ -1226,15 +1426,30 @@
         });
         continue;
       }
+      if (exhibit.type === "link" || exhibit.type === "interaction") {
+        output.push({
+          id: exhibit.id, type: exhibit.type, name: exhibit.name,
+          x: exhibit.x - WORLD_SIZE / 2, z: exhibit.y - WORLD_SIZE / 2,
+          width: exhibit.width, depth: exhibit.depth, height: exhibit.height, showArea: exhibit.showArea !== false,
+          ...(exhibit.type === "link"
+            ? { url: safeLinkUrl(exhibit.url), newTab: Boolean(exhibit.newTab), autoJump: exhibit.autoJump !== false }
+            : { script: String(exhibit.script || "") }),
+        });
+        continue;
+      }
       const placement = mediaPlacement(exhibit);
       if (!placement) continue;
+      // Keep the work inside its wall even if the wall was made lower after placing it.
+      const height = Math.min(exhibit.height, placement.wallHeight);
       output.push({
         id: exhibit.id, type: exhibit.type, name: exhibit.name, url: exhibit.url,
-        x: placement.center.x - WORLD_SIZE / 2 + placement.normal.x * (WALL_THICKNESS / 2 + 0.025),
-        z: placement.center.y - WORLD_SIZE / 2 + placement.normal.y * (WALL_THICKNESS / 2 + 0.025),
+        x: placement.center.x - WORLD_SIZE / 2 + placement.normal.x * (placement.thickness / 2 + 0.025),
+        z: placement.center.y - WORLD_SIZE / 2 + placement.normal.y * (placement.thickness / 2 + 0.025),
         directionX: placement.direction.x, directionZ: placement.direction.y,
-        side: placement.side, width: Math.min(exhibit.width, placement.length), height: exhibit.height,
-        mountingHeight: exhibit.mountingHeight, autoplay: Boolean(exhibit.autoplay),
+        side: placement.side, width: Math.min(exhibit.width, placement.length), height,
+        mountingHeight: clamp(exhibit.mountingHeight, height / 2, placement.wallHeight - height / 2), autoplay: Boolean(exhibit.autoplay),
+        ...(exhibit.type === "video" ? videoPlaybackFields(exhibit) : {}),
+        ...(exhibit.type === "image" ? { angle: imageAngle(exhibit), transparent: Boolean(exhibit.transparent), flat: Boolean(exhibit.flat) } : {}),
       });
     }
     return output;
@@ -1249,8 +1464,9 @@
         width: rectangle.width,
         depth: rectangle.depth,
       })),
-      wallHeight: WALL_HEIGHT,
-      wallThickness: WALL_THICKNESS,
+      wallHeight: state.wallHeight,
+      wallThickness: state.wallThickness,
+      walkSpeed: state.walkSpeed,
       floorThickness: FLOOR_THICKNESS,
       exhibits: exportedExhibits(),
     };
@@ -1277,8 +1493,11 @@
     const camera = new BABYLON.UniversalCamera("visitor", new BABYLON.Vector3(cameraStart.x, 1.7, cameraStart.z), scene);
     camera.attachControl(canvas, true);
     camera.minZ = 0.05;
-    camera.speed = 0.32;
     camera.inertia = 0.2;
+    // Babylon adds speed * sqrt(10) / fps to the move each frame and keeps "inertia" of it
+    // per frame, so the steady walking pace is speed * sqrt(10) / (1 - inertia) m/s at any
+    // frame rate. Solve that for the walk speed set in the space settings (m/s).
+    camera.speed = (data.walkSpeed || 1.3) * (1 - camera.inertia) / Math.sqrt(10);
     camera.angularSensibility = 3200;
     camera.checkCollisions = true;
     camera.applyGravity = true;
@@ -1318,8 +1537,10 @@
       const dx = wall.end.x - wall.start.x;
       const dz = wall.end.z - wall.start.z;
       const length = Math.hypot(dx, dz);
-      const mesh = BABYLON.MeshBuilder.CreateBox(`wall-${index}`, { width: length + data.wallThickness, height: data.wallHeight, depth: data.wallThickness }, scene);
-      mesh.position.set((wall.start.x + wall.end.x) / 2, data.wallHeight / 2, (wall.start.z + wall.end.z) / 2);
+      const height = wall.height || data.wallHeight;
+      const thickness = wall.thickness || data.wallThickness;
+      const mesh = BABYLON.MeshBuilder.CreateBox(`wall-${index}`, { width: length + thickness, height, depth: thickness }, scene);
+      mesh.position.set((wall.start.x + wall.end.x) / 2, height / 2, (wall.start.z + wall.end.z) / 2);
       mesh.rotation.y = -Math.atan2(dz, dx);
       mesh.material = wallMaterial;
       mesh.checkCollisions = true;
@@ -1369,7 +1590,7 @@
       } else {
         const fallbackMaterial = material(`fallback-material-${exhibit.id}`, exhibit.type === "video" ? "#6d3038" : "#275b68");
         fallbackMaterial.emissiveColor = fallbackMaterial.diffuseColor.scale(0.35);
-        createFrame(exhibit);
+        if (!(exhibit.type === "image" && exhibit.flat)) createFrame(exhibit);
         createPlane(exhibit, fallbackMaterial);
       }
       if (hooks.onLoadError) hooks.onLoadError(exhibit, message);
@@ -1424,26 +1645,179 @@
       }
     }
 
-    // The niconico embed ignores ?autoplay=1, but with ?jsapi=1&playerId=... it accepts
-    // postMessage commands. Once the player reports "loadComplete", mute it (browsers only
-    // allow autoplay without a user gesture when muted) and start playback.
+    // ---- Video playback and distance-based volume ------------------------------------
+    // Nothing plays until startPlayback(soundOn) is called from the start screen, so the
+    // visitor's click is the user gesture browsers require before playing with sound.
+    // Every frame each video's level = its volume setting x distanceGain (0 when sound is off).
+    const mediaPlayers = [];
+    const audioState = { started: false, soundOn: false };
+    const notice = (text) => { if (hooks.onNotice) hooks.onNotice(text); };
+
+    // Within 80% of the hearing distance: full volume; 90%: 50%; 100%: 10%;
+    // linear in between, silent beyond the hearing distance.
+    function distanceGain(distance, hearingDistance) {
+      const ratio = distance / Math.max(hearingDistance, 0.001);
+      if (ratio <= 0.8) return 1;
+      if (ratio <= 0.9) return 1 - (ratio - 0.8) / 0.1 * 0.5;
+      if (ratio <= 1) return 0.5 - (ratio - 0.9) / 0.1 * 0.4;
+      return 0;
+    }
+
+    function updateAudio(force) {
+      if (!audioState.started) return;
+      const position = camera.position;
+      for (const player of mediaPlayers) {
+        const gain = audioState.soundOn ? player.volume * distanceGain(Math.hypot(position.x - player.x, position.z - player.z), player.hearingDistance) : 0;
+        const level = Math.round(gain * 100) / 100;
+        // Players are only told about changes of 1% or more.
+        if (!force && level === player.level) continue;
+        player.level = level;
+        player.setLevel(level);
+      }
+    }
+    scene.onBeforeRenderObservable.add(() => updateAudio(false));
+
+    function startPlayback(soundOn) {
+      if (audioState.started) return;
+      audioState.started = true;
+      audioState.soundOn = Boolean(soundOn);
+      updateAudio(true);
+      for (const player of mediaPlayers) if (player.autoplay) player.play();
+    }
+
+    function registerPlayer(exhibit, controls) {
+      const volume = Number(exhibit.volume);
+      const hearingDistance = Number(exhibit.hearingDistance);
+      mediaPlayers.push({
+        x: exhibit.x,
+        z: exhibit.z,
+        autoplay: Boolean(exhibit.autoplay),
+        volume: Number.isFinite(volume) ? Math.min(Math.max(volume, 0), 1) : 1,
+        hearingDistance: Number.isFinite(hearingDistance) && hearingDistance > 0 ? hearingDistance : 6,
+        level: -1,
+        setLevel: controls.setLevel,
+        play: controls.play,
+      });
+    }
+
+    function listenForMessages(handler) {
+      window.addEventListener("message", handler);
+      scene.onDisposeObservable.add(() => window.removeEventListener("message", handler));
+    }
+
+    const soundRefused = (exhibit) => notice(`${exhibit.name || "動画"}は音ありで再生できないため、ミュートで再生します`);
+
+    // YouTube: controlled through the embed's postMessage API (enablejsapi=1). The player
+    // starts muted; levels and play requests made before it is ready are applied on ready.
+    const YOUTUBE_ORIGIN = "https://www.youtube.com";
+    function youtubeControls(iframe, exhibit) {
+      let ready = false;
+      let playRequested = false;
+      let currentLevel = -1;
+      let playerState = -1;
+      let handshakeTimer = 0;
+      const post = (message) => { if (iframe.contentWindow) iframe.contentWindow.postMessage(JSON.stringify(message), YOUTUBE_ORIGIN); };
+      const command = (func, args = []) => post({ event: "command", func, args });
+      const applyLevel = () => {
+        if (currentLevel <= 0) {
+          command("mute");
+        } else {
+          command("unMute");
+          command("setVolume", [Math.round(currentLevel * 100)]);
+        }
+      };
+      const play = () => {
+        command("playVideo");
+        // If the browser refused to start with sound, fall back to muted playback.
+        setTimeout(() => {
+          if (scene.isDisposed || currentLevel <= 0 || playerState === 1 || playerState === 3) return;
+          command("mute");
+          command("playVideo");
+          soundRefused(exhibit);
+        }, 3000);
+      };
+      listenForMessages((event) => {
+        if (event.origin !== YOUTUBE_ORIGIN || event.source !== iframe.contentWindow) return;
+        let message = event.data;
+        if (typeof message === "string") {
+          try { message = JSON.parse(message); } catch { return; }
+        }
+        if (!message || typeof message !== "object") return;
+        if (message.info && typeof message.info.playerState === "number") playerState = message.info.playerState;
+        if (message.event === "onStateChange" && typeof message.info === "number") playerState = message.info;
+        if (!ready && (message.event === "onReady" || message.event === "initialDelivery")) {
+          ready = true;
+          clearInterval(handshakeTimer);
+          if (currentLevel >= 0) applyLevel();
+          if (playRequested) play();
+        }
+      });
+      // Ask the player to report its state; repeat until it answers (it may still be loading).
+      iframe.addEventListener("load", () => {
+        let tries = 0;
+        clearInterval(handshakeTimer);
+        handshakeTimer = setInterval(() => {
+          if (ready || ++tries > 60) { clearInterval(handshakeTimer); return; }
+          post({ event: "listening", id: `museum-${exhibit.id}`, channel: "widget" });
+        }, 250);
+      });
+      scene.onDisposeObservable.add(() => clearInterval(handshakeTimer));
+      return {
+        setLevel(level) {
+          currentLevel = level;
+          if (ready) applyLevel();
+        },
+        play() {
+          playRequested = true;
+          if (ready) play();
+        },
+      };
+    }
+
+    // niconico: the embed ignores ?autoplay=1, but with ?jsapi=1&playerId=... it accepts
+    // postMessage commands once it has reported "loadComplete".
     const NICO_ORIGIN = "https://embed.nicovideo.jp";
     const NICO_PLAYER = 0;
     const NICO_CONTROLLER = 1;
-    function startNiconicoAutoplay(iframe, playerId) {
+    const NICO_STATUS_ENDED = 4;
+    function niconicoControls(iframe, exhibit, playerId) {
+      let ready = false;
+      let playRequested = false;
+      let currentLevel = -1;
       const send = (eventName, data) => {
         if (iframe.contentWindow) iframe.contentWindow.postMessage({ sourceConnectorType: NICO_CONTROLLER, playerId, eventName, data }, NICO_ORIGIN);
       };
-      const onMessage = (event) => {
+      const applyLevel = () => {
+        send("mute", { mute: currentLevel <= 0 });
+        if (currentLevel > 0) send("volumeChange", { volume: currentLevel });
+      };
+      listenForMessages((event) => {
         const message = event.data;
         if (event.origin !== NICO_ORIGIN || !message || message.sourceConnectorType !== NICO_PLAYER || message.playerId !== playerId) return;
-        if (message.eventName !== "loadComplete") return;
-        window.removeEventListener("message", onMessage);
-        send("mute", { mute: true });
-        send("play");
+        if (message.eventName === "loadComplete" && !ready) {
+          ready = true;
+          if (currentLevel >= 0) applyLevel();
+          if (playRequested) send("play");
+        } else if (message.eventName === "playerStatusChange" && message.data && message.data.playerStatus === NICO_STATUS_ENDED && exhibit.loop) {
+          // "play" while ended restarts from the beginning.
+          send("play");
+        } else if (message.eventName === "player-error:video:play" && currentLevel > 0) {
+          // Playback with sound was refused: retry muted.
+          send("mute", { mute: true });
+          send("play");
+          soundRefused(exhibit);
+        }
+      });
+      return {
+        setLevel(level) {
+          currentLevel = level;
+          if (ready) applyLevel();
+        },
+        play() {
+          playRequested = true;
+          if (ready) send("play");
+        },
       };
-      window.addEventListener("message", onMessage);
-      scene.onDisposeObservable.add(() => window.removeEventListener("message", onMessage));
     }
 
     let htmlRenderer = null;
@@ -1455,12 +1829,19 @@
       if (!htmlRenderer) htmlRenderer = new ADDONS.HtmlMeshRenderer(scene, hooks.htmlContainerId ? { parentContainerId: hooks.htmlContainerId } : {});
       const htmlMesh = new ADDONS.HtmlMesh(scene, `html-${exhibit.id}`, { captureOnPointerEnter: false });
       const iframe = document.createElement("iframe");
-      const auto = exhibit.autoplay ? 1 : 0;
-      const nicoPlayerId = `museum-${exhibit.id}`;
-      iframe.src = source.kind === "youtube"
-        ? `https://www.youtube.com/embed/${encodeURIComponent(source.id)}?enablejsapi=1&playsinline=1&autoplay=${auto}&mute=${auto}&rel=0`
-        : `https://embed.nicovideo.jp/watch/${encodeURIComponent(source.id)}?jsapi=1&playerId=${encodeURIComponent(nicoPlayerId)}`;
-      if (source.kind === "niconico" && exhibit.autoplay) startNiconicoAutoplay(iframe, nicoPlayerId);
+      const id = encodeURIComponent(source.id);
+      let controls;
+      if (source.kind === "youtube") {
+        const origin = /^https?:/.test(location.origin) ? `&origin=${encodeURIComponent(location.origin)}` : "";
+        const loop = exhibit.loop ? `&loop=1&playlist=${id}` : "";
+        iframe.src = `https://www.youtube.com/embed/${id}?enablejsapi=1&playsinline=1&autoplay=0&mute=1&rel=0${loop}${origin}`;
+        controls = youtubeControls(iframe, exhibit);
+      } else {
+        const playerId = `museum-${exhibit.id}`;
+        iframe.src = `https://embed.nicovideo.jp/watch/${id}?jsapi=1&playerId=${encodeURIComponent(playerId)}`;
+        controls = niconicoControls(iframe, exhibit, playerId);
+      }
+      registerPlayer(exhibit, controls);
       iframe.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
       iframe.referrerPolicy = "strict-origin-when-cross-origin";
       iframe.setAttribute("allowfullscreen", "");
@@ -1471,6 +1852,11 @@
       // (opposite of the default plane orientation used by orientWallItem).
       htmlMesh.rotation.y += Math.PI;
       createFrame(exhibit, 0.06);
+      // Stop the embedded player (and its sound) when the scene is thrown away.
+      scene.onDisposeObservable.add(() => {
+        iframe.src = "about:blank";
+        iframe.remove();
+      });
       if (!exhibit.autoplay) interactions.push({ type: "iframe", mesh: htmlMesh, iframe, x: exhibit.x, z: exhibit.z, label: exhibit.name || "動画" });
     }
 
@@ -1484,18 +1870,130 @@
       video.src = exhibit.url;
       video.crossOrigin = "anonymous";
       video.playsInline = true;
-      video.loop = true;
-      video.preload = "metadata";
-      video.muted = Boolean(exhibit.autoplay);
-      video.autoplay = Boolean(exhibit.autoplay);
-      const texture = new BABYLON.VideoTexture(`video-${exhibit.id}`, video, scene, true, true);
+      video.loop = Boolean(exhibit.loop);
+      video.preload = exhibit.autoplay ? "auto" : "metadata";
+      video.muted = true;
+      video.autoplay = false;
+      const texture = new BABYLON.VideoTexture(`video-${exhibit.id}`, video, scene, true, true, BABYLON.Texture.TRILINEAR_SAMPLINGMODE, { autoPlay: false, loop: Boolean(exhibit.loop), autoUpdateTexture: true, muted: true });
       const videoMaterial = new BABYLON.StandardMaterial(`video-material-${exhibit.id}`, scene);
       videoMaterial.diffuseTexture = texture;
       videoMaterial.emissiveTexture = texture;
       videoMaterial.roughness = 1;
       createPlane(exhibit, videoMaterial);
-      if (exhibit.autoplay) video.play().catch(() => {});
-      else interactions.push({ type: "direct", video, x: exhibit.x, z: exhibit.z, label: exhibit.name || "動画" });
+      registerPlayer(exhibit, {
+        setLevel(level) {
+          video.volume = Math.min(Math.max(level, 0), 1);
+          video.muted = level <= 0;
+        },
+        play() {
+          video.play().catch(() => {
+            if (video.muted) return;
+            video.muted = true;
+            video.play().catch(() => {});
+            soundRefused(exhibit);
+          });
+        },
+      });
+      scene.onDisposeObservable.add(() => {
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      });
+      if (!exhibit.autoplay) interactions.push({ type: "direct", video, x: exhibit.x, z: exhibit.z, label: exhibit.name || "動画" });
+    }
+
+    // Guess an image MIME type from the URL so ImageDecoder can parse animated frames.
+    function imageMimeFromUrl(url) {
+      const clean = String(url).toLowerCase().split("?")[0].split("#")[0];
+      if (clean.endsWith(".gif")) return "image/gif";
+      if (clean.endsWith(".png")) return "image/png";
+      if (clean.endsWith(".webp")) return "image/webp";
+      if (clean.endsWith(".jpg") || clean.endsWith(".jpeg")) return "image/jpeg";
+      return "";
+    }
+
+    // Still image: upload once as a normal texture (the single / first frame).
+    function applyStillImageTexture(exhibit, imageMaterial) {
+      const texture = new BABYLON.Texture(exhibit.url, scene, true, false, BABYLON.Texture.TRILINEAR_SAMPLINGMODE, null, () => {
+        if (hooks.onLoadError) hooks.onLoadError(exhibit, "画像を読み込めません");
+      });
+      texture.hasAlpha = Boolean(exhibit.transparent);
+      imageMaterial.diffuseTexture = texture;
+      imageMaterial.emissiveTexture = texture;
+    }
+
+    // Detect an animated image (GIF / APNG / animated WebP) and, when found, play it by
+    // redrawing each decoded frame into a DynamicTexture. Anything else — a still image, a
+    // browser without ImageDecoder, or a fetch blocked by CORS — falls back to a still texture.
+    async function applyImageTexture(exhibit, imageMaterial) {
+      if (typeof ImageDecoder === "undefined") { applyStillImageTexture(exhibit, imageMaterial); return; }
+      let decoder = null;
+      try {
+        const response = await fetch(exhibit.url);
+        if (!response.ok) throw new Error("fetch failed");
+        const data = await response.arrayBuffer();
+        const type = response.headers.get("content-type") || imageMimeFromUrl(exhibit.url);
+        decoder = new ImageDecoder({ data, type });
+        await decoder.tracks.ready;
+        const track = decoder.tracks.selectedTrack;
+        if (!track || !track.animated || track.frameCount < 2) {
+          decoder.close();
+          applyStillImageTexture(exhibit, imageMaterial);
+          return;
+        }
+        const frames = [];
+        for (let index = 0; index < track.frameCount; index++) {
+          const decoded = await decoder.decode({ frameIndex: index });
+          const bitmap = await createImageBitmap(decoded.image);
+          // GIF frame delays of 0 render too fast; browsers clamp to ~100 ms, so match that.
+          frames.push({ bitmap, duration: Math.max(20, (decoded.image.duration || 100000) / 1000) });
+          decoded.image.close();
+        }
+        decoder.close();
+        decoder = null;
+        if (!frames.length) { applyStillImageTexture(exhibit, imageMaterial); return; }
+        const width = frames[0].bitmap.width;
+        const height = frames[0].bitmap.height;
+        const dynamic = new BABYLON.DynamicTexture(`image-anim-${exhibit.id}`, { width, height }, scene, true);
+        dynamic.hasAlpha = Boolean(exhibit.transparent);
+        const context = dynamic.getContext();
+        // A DynamicTexture samples upside down compared with the still BABYLON.Texture path
+        // (which both share the same 180° plane roll), so draw each frame vertically flipped
+        // to keep animated images oriented exactly like still ones.
+        const paint = (i) => {
+          context.clearRect(0, 0, width, height);
+          context.save();
+          context.translate(0, height);
+          context.scale(1, -1);
+          context.drawImage(frames[i].bitmap, 0, 0, width, height);
+          context.restore();
+          dynamic.update();
+        };
+        let index = 0;
+        let elapsed = 0;
+        paint(0);
+        imageMaterial.diffuseTexture = dynamic;
+        imageMaterial.emissiveTexture = dynamic;
+        const engine = scene.getEngine();
+        const observer = scene.onBeforeRenderObservable.add(() => {
+          elapsed += engine.getDeltaTime();
+          let advanced = false;
+          let guard = 0;
+          while (elapsed >= frames[index].duration && guard++ <= frames.length) {
+            elapsed -= frames[index].duration;
+            index = (index + 1) % frames.length;
+            advanced = true;
+          }
+          if (advanced) paint(index);
+        });
+        dynamic.onDisposeObservable.add(() => {
+          scene.onBeforeRenderObservable.remove(observer);
+          frames.forEach((frame) => { if (frame.bitmap.close) frame.bitmap.close(); });
+        });
+      } catch (error) {
+        if (decoder) { try { decoder.close(); } catch (ignore) { /* already closed */ } }
+        applyStillImageTexture(exhibit, imageMaterial);
+      }
     }
 
     function createImage(exhibit) {
@@ -1503,19 +2001,80 @@
         createFallback(exhibit, "URLが未設定です");
         return;
       }
-      createFrame(exhibit);
+      // "厚み無し" (flat): no frame box behind the plane, so the double-sided plane alone
+      // is shown and stays visible from both sides (e.g. from behind a transparent wall).
+      const frame = exhibit.flat ? null : createFrame(exhibit);
       const imageMaterial = new BABYLON.StandardMaterial(`image-material-${exhibit.id}`, scene);
-      const texture = new BABYLON.Texture(exhibit.url, scene, true, false, BABYLON.Texture.TRILINEAR_SAMPLINGMODE, null, () => {
-        if (hooks.onLoadError) hooks.onLoadError(exhibit, "画像を読み込めません");
-      });
-      imageMaterial.diffuseTexture = texture;
-      imageMaterial.emissiveTexture = texture;
       imageMaterial.roughness = 1;
-      createPlane(exhibit, imageMaterial);
+      // "透過" (transparent): let the texture's alpha channel punch through.
+      if (exhibit.transparent) {
+        imageMaterial.useAlphaFromDiffuseTexture = true;
+        imageMaterial.transparencyMode = BABYLON.Material.MATERIAL_ALPHABLEND;
+      }
+      // Still images upload once; animated GIF / APNG / WebP play via a DynamicTexture.
+      applyImageTexture(exhibit, imageMaterial);
+      const plane = createPlane(exhibit, imageMaterial);
+      // Seen from the room, the texture comes out turned 180 degrees, so add half a turn
+      // to show it upright at angle 0. The user's angle (degrees, + = clockwise as seen
+      // from the room) turns the picture and its frame around the wall normal.
+      const angle = Number(exhibit.angle) || 0;
+      const roll = Math.PI + angle * Math.PI / 180;
+      plane.rotation.z = roll;
+      if (frame) frame.rotation.z = roll;
     }
 
+    // Link / interaction objects: a see-through colored box the visitor can walk into
+    // (no collision). Links with autoJump fire when the visitor steps inside; the others
+    // are used with the E key like videos. What "open" / "run" does is up to the host
+    // page (hooks.onLink / hooks.onScript), so the editor preview can just describe it.
+    const triggerColors = { link: "#2f7fbf", interaction: "#d39b2a" };
+    const autoLinks = [];
+    function createTrigger(exhibit) {
+      const box = BABYLON.MeshBuilder.CreateBox(`${exhibit.type}-${exhibit.id}`, { width: exhibit.width, height: exhibit.height, depth: exhibit.depth }, scene);
+      box.position.set(exhibit.x, exhibit.height / 2, exhibit.z);
+      const triggerMaterial = material(`${exhibit.type}-material-${exhibit.id}`, triggerColors[exhibit.type]);
+      triggerMaterial.emissiveColor = triggerMaterial.diffuseColor.scale(0.45);
+      triggerMaterial.alpha = 0.5;
+      box.material = triggerMaterial;
+      box.isPickable = false;
+      // Hidden areas still work as triggers; only the box is not drawn.
+      box.isVisible = exhibit.showArea !== false;
+      const rect = { minX: exhibit.x - exhibit.width / 2, maxX: exhibit.x + exhibit.width / 2, minZ: exhibit.z - exhibit.depth / 2, maxZ: exhibit.z + exhibit.depth / 2 };
+      const item = {
+        type: exhibit.type === "link" ? "link" : "script",
+        x: exhibit.x,
+        z: exhibit.z,
+        rect,
+        label: exhibit.name || (exhibit.type === "link" ? "リンク" : "インタラクション"),
+        url: exhibit.url || "",
+        newTab: Boolean(exhibit.newTab),
+        script: exhibit.script || "",
+        object: { id: exhibit.id, name: exhibit.name, x: exhibit.x, z: exhibit.z, width: exhibit.width, depth: exhibit.depth, height: exhibit.height, mesh: box },
+      };
+      if (exhibit.type === "link" && exhibit.autoJump !== false) autoLinks.push({ item, armed: false });
+      else interactions.push(item);
+    }
+    // A link fires once each time the visitor walks in; it is armed only after the visitor
+    // has been outside it (so starting inside a link does not jump away immediately).
+    scene.onBeforeRenderObservable.add(() => {
+      if (!autoLinks.length) return;
+      const { x, z } = camera.position;
+      for (const link of autoLinks) {
+        const { rect } = link.item;
+        const inside = x >= rect.minX && x <= rect.maxX && z >= rect.minZ && z <= rect.maxZ;
+        if (!inside) {
+          link.armed = true;
+        } else if (link.armed) {
+          link.armed = false;
+          if (hooks.onLink) hooks.onLink(link.item);
+        }
+      }
+    });
+
     for (const exhibit of data.exhibits || []) {
-      if (exhibit.type === "model") {
+      if (exhibit.type === "link" || exhibit.type === "interaction") {
+        createTrigger(exhibit);
+      } else if (exhibit.type === "model") {
         (exhibit.collisionSegments || []).forEach((segment, index) => createCollision(segment, index, exhibit.id));
         loadModel(exhibit);
       } else if (exhibit.type === "image") {
@@ -1527,8 +2086,18 @@
       }
     }
 
+    // Horizontal distance from the visitor to an interaction (0 inside a trigger box).
+    function interactionDistance(item, position) {
+      if (item.rect) {
+        const dx = Math.max(item.rect.minX - position.x, 0, position.x - item.rect.maxX);
+        const dz = Math.max(item.rect.minZ - position.z, 0, position.z - item.rect.maxZ);
+        return Math.hypot(dx, dz);
+      }
+      return Math.hypot(position.x - item.x, position.z - item.z);
+    }
+
     if (hooks.onInteractions) hooks.onInteractions(interactions, camera);
-    return { scene, camera, interactions };
+    return { scene, camera, interactions, startPlayback, interactionDistance };
   }
 
   function nearestPreviewInteraction(maximumDistance = 2.6) {
@@ -1536,20 +2105,37 @@
     const position = previewScene.activeCamera.position;
     let nearest = null;
     for (const interaction of previewInteractions) {
-      const distance = Math.hypot(position.x - interaction.x, position.z - interaction.z);
+      const distance = previewInteractionDistance ? previewInteractionDistance(interaction, position) : Math.hypot(position.x - interaction.x, position.z - interaction.z);
       if (distance <= maximumDistance && (!nearest || distance < nearest.distance)) nearest = { interaction, distance };
     }
     return nearest ? nearest.interaction : null;
   }
 
   function updateInteractionPrompt() {
-    if (activeInteraction || !document.getElementById("previewView").classList.contains("is-active")) {
+    if (activeInteraction || !previewPlaybackStarted || !document.getElementById("previewView").classList.contains("is-active")) {
       interactionPrompt.hidden = true;
       return;
     }
     const nearest = nearestPreviewInteraction();
     interactionPrompt.hidden = !nearest;
-    if (nearest) interactionPrompt.querySelector("span").textContent = `${nearest.label}を${nearest.type === "direct" ? "再生 / 停止" : "操作"}`;
+    if (nearest) interactionPrompt.querySelector("span").textContent = `${nearest.label}を${interactionVerb(nearest)}`;
+  }
+
+  function interactionVerb(interaction) {
+    return { direct: "再生 / 停止", link: "開く", script: "実行" }[interaction.type] || "操作";
+  }
+
+  // The preview never leaves the editor or runs the visitor-facing JavaScript: it only
+  // says what the exported page would do (unsaved work would be lost / could be broken).
+  function previewLink(link) {
+    const target = link.url ? `${link.url}${link.newTab ? "（別タブ）" : ""}` : "未設定";
+    showToast(`「${link.label}」→ ${target} へ移動します（プレビューでは移動しません）`);
+  }
+
+  function previewScript(item) {
+    showToast(item.script.trim()
+      ? `「${item.label}」のJavaScriptを実行します（プレビューでは実行しません）`
+      : `「${item.label}」にJavaScriptが設定されていません`);
   }
 
   function endPreviewInteraction() {
@@ -1562,10 +2148,19 @@
   }
 
   function activateNearestInteraction() {
+    if (!previewPlaybackStarted) return;
     const interaction = nearestPreviewInteraction();
     if (!interaction) return;
+    if (interaction.type === "link") {
+      previewLink(interaction);
+      return;
+    }
+    if (interaction.type === "script") {
+      previewScript(interaction);
+      return;
+    }
     if (interaction.type === "direct") {
-      interaction.video.muted = false;
+      // Mute / volume are driven by the sound choice and distance, not changed here.
       if (interaction.video.paused) {
         interaction.video.play().then(() => showToast("動画を再生します")).catch(() => showToast("動画を再生できません", true));
       } else {
@@ -1607,15 +2202,40 @@
       });
     }
     endPreviewInteraction();
-    if (previewScene) previewScene.dispose();
+    disposePreviewScene();
     const built = buildBabylonScene(previewEngine, previewCanvas, roomData(), findCameraStart(), {
       htmlContainerId: "previewView",
       onInteractions: (interactions) => { previewInteractions = interactions; },
       onLoadError: (exhibit) => showToast(`${exhibit.name || "展示物"}を読み込めません`, true),
+      onNotice: (text) => showToast(text, true),
+      onLink: previewLink,
     });
     previewScene = built.scene;
     previewInteractions = built.interactions;
+    previewStartPlayback = built.startPlayback;
+    previewInteractionDistance = built.interactionDistance;
+    // The scene is built behind the start screen; playback waits for the sound choice.
+    previewStartScreen.hidden = false;
     previewEngine.resize();
+  }
+
+  function startPreviewPlayback(soundOn) {
+    if (!previewStartPlayback) return;
+    previewStartScreen.hidden = true;
+    previewStartPlayback(soundOn);
+    previewStartPlayback = null;
+    previewPlaybackStarted = true;
+    previewCanvas.focus();
+  }
+
+  // Throws the preview scene away (stopping every video and its sound).
+  function disposePreviewScene() {
+    if (previewScene) previewScene.dispose();
+    previewScene = null;
+    previewInteractions = [];
+    previewStartPlayback = null;
+    previewPlaybackStarted = false;
+    previewStartScreen.hidden = true;
   }
 
   function switchView(view, generate = true) {
@@ -1628,6 +2248,8 @@
     document.getElementById("previewTab").setAttribute("aria-selected", String(preview));
     if (!preview) {
       endPreviewInteraction();
+      // Leaving the preview stops its videos; opening the tab again rebuilds the scene.
+      disposePreviewScene();
       requestAnimationFrame(resizePlanCanvas);
     } else if (generate) {
       generatePreview();
@@ -1651,13 +2273,13 @@
   function saveJson() {
     const data = {
       version: 2,
-      settings: { worldSize: WORLD_SIZE, cellSize: CELL_SIZE, wallHeight: WALL_HEIGHT, wallThickness: WALL_THICKNESS },
+      settings: { worldSize: WORLD_SIZE, cellSize: CELL_SIZE, wallHeight: state.wallHeight, wallThickness: state.wallThickness, walkSpeed: state.walkSpeed },
       boundaries: cloneBoundaries(),
       floorCells: Array.from(state.floorMask.entries()).filter(([, value]) => value).map(([index]) => index),
       playerStart: state.playerStart ? { ...state.playerStart } : null,
       exhibits: cloneExhibits(),
     };
-    downloadText("museum-floor-plan.json", JSON.stringify(data, null, 2), "application/json");
+    downloadText("room.json", JSON.stringify(data, null, 2), "application/json");
     showToast("設計データを保存しました");
   }
 
@@ -1671,6 +2293,8 @@
           id: String(boundary.id || createId()),
           kind: boundary.kind,
           shape: boundary.shape === "polyline" ? "polyline" : "line",
+          ...(Number.isFinite(Number(boundary.height)) && boundary.height !== null ? { height: clamp(Number(boundary.height), WALL_HEIGHT_MIN, WALL_HEIGHT_MAX) } : {}),
+          ...(Number.isFinite(Number(boundary.thickness)) && boundary.thickness !== null ? { thickness: clamp(Number(boundary.thickness), WALL_THICKNESS_MIN, WALL_THICKNESS_MAX) } : {}),
           points: boundary.points.map((point) => ({ x: Number(point.x), y: Number(point.y) })).filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y) && isInsideWorld(point)),
         };
       }).filter((boundary) => boundary.points.length >= 2);
@@ -1680,24 +2304,31 @@
         ? { x: Number(data.playerStart.x), y: Number(data.playerStart.y) }
         : null;
       const validExhibits = (Array.isArray(data.exhibits) ? data.exhibits : []).map((item) => {
-        if (!["model", "image", "video"].includes(item.type)) return null;
+        if (!EXHIBIT_TYPES.includes(item.type)) return null;
         const base = {
           id: String(item.id || `exhibit-${Date.now().toString(36)}-${idCounter++}`), type: item.type,
-          name: String(item.name || (item.type === "model" ? "3Dオブジェクト" : item.type === "image" ? "画像" : "動画")),
+          name: String(item.name || EXHIBIT_NAMES[item.type]),
           url: String(item.url || ""), width: clamp(Number(item.width) || 1, 0.25, 20),
           height: clamp(Number(item.height) || 1, 0.25, 10),
         };
-        if (item.type === "model") {
-          return { ...base, x: clamp(Number(item.x) || 0.125, 0.125, WORLD_SIZE - 0.125), y: clamp(Number(item.y) || 0.125, 0.125, WORLD_SIZE - 0.125), depth: clamp(Number(item.depth) || 1, 0.25, 20), rotation: clamp(Number(item.rotation) || 0, -180, 180), collision: Boolean(item.collision) };
+        if (FLOOR_TYPES.includes(item.type)) {
+          const floorBase = { ...base, x: clamp(Number(item.x) || 0.125, 0.125, WORLD_SIZE - 0.125), y: clamp(Number(item.y) || 0.125, 0.125, WORLD_SIZE - 0.125), depth: clamp(Number(item.depth) || 1, 0.25, 20), rotation: 0 };
+          if (item.type === "link") return { ...floorBase, newTab: Boolean(item.newTab), autoJump: item.autoJump !== false, showArea: item.showArea !== false };
+          if (item.type === "interaction") return { ...floorBase, url: "", script: String(item.script || ""), showArea: item.showArea !== false };
+          return { ...floorBase, rotation: clamp(Number(item.rotation) || 0, -180, 180), collision: Boolean(item.collision) };
         }
-        if (!validBoundaries.some((wall) => wall.id === item.wallId && wall.kind === "solid")) return null;
-        return { ...base, wallId: String(item.wallId), segmentIndex: Math.max(0, Math.floor(Number(item.segmentIndex) || 0)), wallT: clamp(Number(item.wallT) || 0.5, 0, 1), wallSide: Number(item.wallSide) < 0 ? -1 : 1, mountingHeight: clamp(Number(item.mountingHeight) || 1.5, 0.25, 5), autoplay: item.type === "video" ? Boolean(item.autoplay) : false };
+        if (!validBoundaries.some((wall) => wall.id === item.wallId && (wall.kind === "solid" || (item.type === "image" && wall.kind === "transparent")))) return null;
+        return { ...base, wallId: String(item.wallId), segmentIndex: Math.max(0, Math.floor(Number(item.segmentIndex) || 0)), wallT: clamp(Number(item.wallT) || 0.5, 0, 1), wallSide: Number(item.wallSide) < 0 ? -1 : 1, mountingHeight: clamp(Number(item.mountingHeight) || 1.5, 0.25, WALL_HEIGHT_MAX), autoplay: item.type === "video" ? Boolean(item.autoplay) : false, ...(item.type === "video" ? videoPlaybackFields(item) : {}), ...(item.type === "image" ? { angle: imageAngle(item), transparent: Boolean(item.transparent), flat: Boolean(item.flat) } : {}) };
       }).filter(Boolean);
       remember();
       state.boundaries = validBoundaries;
       state.floorMask = floorMask;
       state.playerStart = loadedStart && isInsideWorld(loadedStart) ? loadedStart : null;
       state.exhibits = validExhibits;
+      const settings = data.settings || {};
+      state.wallHeight = Number.isFinite(Number(settings.wallHeight)) ? clamp(Number(settings.wallHeight), WALL_HEIGHT_MIN, WALL_HEIGHT_MAX) : DEFAULT_WALL_HEIGHT;
+      state.wallThickness = Number.isFinite(Number(settings.wallThickness)) ? clamp(Number(settings.wallThickness), WALL_THICKNESS_MIN, WALL_THICKNESS_MAX) : DEFAULT_WALL_THICKNESS;
+      state.walkSpeed = Number.isFinite(Number(settings.walkSpeed)) ? clamp(Number(settings.walkSpeed), WALK_SPEED_MIN, WALK_SPEED_MAX) : DEFAULT_WALK_SPEED;
       state.selectedId = null;
       state.selectedExhibitId = null;
       renderPlan();
@@ -1717,17 +2348,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>My Museum</title>
+  <title>ROOM</title>
   <style>
-    *{box-sizing:border-box}html,body,#renderCanvas{width:100%;height:100%;margin:0;overflow:hidden}body{background:#b8bfc4;font-family:system-ui,sans-serif}#renderCanvas{display:block;outline:none;touch-action:none}.guide{position:fixed;z-index:20;top:16px;left:16px;padding:10px 13px;color:#f5f2ed;background:rgba(24,22,20,.72);border:1px solid rgba(255,255,255,.16);border-radius:8px;pointer-events:none;backdrop-filter:blur(8px)}.guide strong,.guide span{display:block}.guide strong{font-size:13px}.guide span{margin-top:3px;color:#c7c1b8;font-size:10px}.crosshair{position:fixed;z-index:20;top:50%;left:50%;width:6px;height:6px;border:1px solid white;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}.prompt{position:fixed;z-index:25;left:50%;bottom:28px;display:none;align-items:center;gap:8px;padding:8px 12px;color:white;background:rgba(30,29,27,.84);border:1px solid rgba(255,255,255,.18);border-radius:7px;transform:translateX(-50%);pointer-events:none}.prompt.visible{display:flex}.prompt b{display:grid;place-items:center;width:24px;height:24px;color:#2f2c28;background:white;border-radius:4px}.exit{position:fixed;z-index:40;top:16px;right:16px;display:none;padding:10px 14px;color:white;background:#bf5b36;border:1px solid #944129;border-radius:7px;font-weight:800;cursor:pointer}.exit.visible{display:block}.message{position:fixed;z-index:30;left:50%;top:16px;display:none;padding:9px 13px;color:white;background:#a74035;border-radius:7px;transform:translateX(-50%);font-size:11px}.message.visible{display:block}
+    *{box-sizing:border-box}html,body,#renderCanvas{width:100%;height:100%;margin:0;overflow:hidden}body{background:#b8bfc4;font-family:system-ui,sans-serif}#renderCanvas{display:block;outline:none;touch-action:none}.guide{position:fixed;z-index:20;top:16px;left:16px;padding:10px 13px;color:#f5f2ed;background:rgba(24,22,20,.72);border:1px solid rgba(255,255,255,.16);border-radius:8px;pointer-events:none;backdrop-filter:blur(8px)}.guide strong,.guide span{display:block}.guide strong{font-size:13px}.guide span{margin-top:3px;color:#c7c1b8;font-size:10px}.crosshair{position:fixed;z-index:20;top:50%;left:50%;width:6px;height:6px;border:1px solid white;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}.prompt{position:fixed;z-index:25;left:50%;bottom:28px;display:none;align-items:center;gap:8px;padding:8px 12px;color:white;background:rgba(30,29,27,.84);border:1px solid rgba(255,255,255,.18);border-radius:7px;transform:translateX(-50%);pointer-events:none}.prompt.visible{display:flex}.prompt b{display:grid;place-items:center;width:24px;height:24px;color:#2f2c28;background:white;border-radius:4px}.exit{position:fixed;z-index:40;top:16px;right:16px;display:none;padding:10px 14px;color:white;background:#bf5b36;border:1px solid #944129;border-radius:7px;font-weight:800;cursor:pointer}.exit.visible{display:block}.message{position:fixed;z-index:30;left:50%;top:16px;display:none;padding:9px 13px;color:white;background:#a74035;border-radius:7px;transform:translateX(-50%);font-size:11px}.message.visible{display:block}.start{position:fixed;z-index:50;inset:0;display:grid;place-items:center;padding:16px;background:rgba(20,19,18,.58);backdrop-filter:blur(3px)}.start[hidden]{display:none}.start-card{width:min(340px,100%);padding:24px 22px 20px;color:#f4f1ea;text-align:center;background:rgba(28,27,25,.92);border:1px solid rgba(255,255,255,.14);border-radius:10px;box-shadow:0 18px 40px rgba(0,0,0,.3)}.start-card h1{margin:0 0 6px;font-family:Georgia,serif;font-size:22px;font-weight:500}.start-card p{margin:0 0 18px;color:#bebbb5;font-size:12px}.start-actions{display:grid;gap:8px}.start-button{padding:11px 14px;color:#f4f1ea;background:transparent;border:1px solid rgba(255,255,255,.3);border-radius:7px;font-size:13px;font-weight:800;cursor:pointer}.start-button.primary{color:white;background:#bf5b36;border-color:#944129}.filewarn{position:fixed;z-index:70;left:50%;top:14px;transform:translateX(-50%);display:none;max-width:min(560px,92vw);padding:12px 40px 12px 16px;color:#fff;background:#b23b2e;border:1px solid #8f2d22;border-radius:8px;font-size:13px;line-height:1.65;box-shadow:0 12px 32px rgba(0,0,0,.4)}.filewarn.visible{display:block}.filewarn b{display:block;margin-bottom:4px;font-size:14px}.filewarn code{background:rgba(0,0,0,.28);padding:1px 5px;border-radius:4px;font-size:12px}.filewarn .fw-close{position:absolute;top:6px;right:9px;color:#fff;background:none;border:none;font-size:18px;line-height:1;cursor:pointer}
   </style>
 </head>
 <body>
-  <div class="guide"><strong>My Museum</strong><span>クリック：視点操作　WASD / 矢印：移動　E：動画操作</span></div>
+  <div class="guide"><strong>ROOM</strong><span>クリック：視点操作　WASD / 矢印：移動　E：操作</span></div>
   <div id="crosshair" class="crosshair"></div>
-  <div id="prompt" class="prompt"><b>E</b><span>動画を操作</span></div>
+  <div id="prompt" class="prompt"><b>E</b><span>操作</span></div>
   <button id="exit" class="exit" type="button">展示に戻る</button>
   <div id="message" class="message"></div>
+  <div id="startScreen" class="start"><div class="start-card"><h1>ROOM</h1><p>動画の音の有無を選んでください。</p><div class="start-actions"><button id="soundOn" class="start-button primary" type="button">音ありで入館</button><button id="soundOff" class="start-button" type="button">音なしで入館</button></div></div></div>
+  <div id="fileWarning" class="filewarn"><button type="button" class="fw-close" id="fileWarnClose" aria-label="閉じる">×</button><b>このページは file:// で開かれています</b>画像・3Dモデルの読み込みと動画の自動再生が、ブラウザのセキュリティ制限でブロックされます。ローカルHTTPサーバー経由で開いてください（例：このフォルダーで <code>python -m http.server 8000</code> を実行し <code>http://localhost:8000/</code> を開く）。</div>
   <canvas id="renderCanvas"></canvas>
   <script src="https://cdn.babylonjs.com/babylon.js"><\/script>
   <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"><\/script>
@@ -1735,21 +2368,36 @@
   <script>
     const room=${dataJson};
     const start=${startJson};
+    // file:// blocks texture / model loading and autoplay, so point the viewer to HTTP.
+    if (location.protocol === "file:") {
+      const fileWarning = document.getElementById("fileWarning");
+      fileWarning.classList.add("visible");
+      document.getElementById("fileWarnClose").addEventListener("click", () => fileWarning.classList.remove("visible"));
+    }
     ${sceneBuilder}
     const canvas=document.getElementById("renderCanvas");
     const engine=new BABYLON.Engine(canvas,true,{stencil:true});
     const prompt=document.getElementById("prompt"),exitButton=document.getElementById("exit"),crosshair=document.getElementById("crosshair"),message=document.getElementById("message");
-    let interactions=[],active=null,messageTimer=0;
+    let interactions=[],active=null,messageTimer=0,started=false;
     const notify=(text)=>{message.textContent=text;message.classList.add("visible");clearTimeout(messageTimer);messageTimer=setTimeout(()=>message.classList.remove("visible"),2800)};
-    const built=buildBabylonScene(engine,canvas,room,start,{onInteractions:(items)=>interactions=items,onLoadError:(item)=>notify((item.name||"展示物")+"を読み込めません")});
+    // Links: same tab or a new tab as set. A new tab opened without a key press may be
+    // blocked by the browser's popup blocker, so say so instead of failing silently.
+    const openLink=(link)=>{if(!link.url){notify("「"+link.label+"」のリンク先が設定されていません");return}if(link.newTab){if(document.pointerLockElement)document.exitPointerLock();const opened=window.open(link.url,"_blank","noopener");if(!opened)notify("新しいタブを開けませんでした（ポップアップがブロックされた可能性があります）");return}location.href=link.url};
+    const built=buildBabylonScene(engine,canvas,room,start,{onInteractions:(items)=>interactions=items,onLoadError:(item)=>notify((item.name||"展示物")+"を読み込めません"),onNotice:notify,onLink:openLink});
+    // Interaction objects run their JavaScript with "room" = { scene, camera, BABYLON, notify, object }.
+    const runScript=(item)=>{if(!item.script.trim()){notify("「"+item.label+"」にJavaScriptが設定されていません");return}try{new Function("room",item.script)({scene:built.scene,camera:built.camera,BABYLON,notify,object:item.object})}catch(error){notify("JavaScriptエラー："+(error&&error.message?error.message:error))}};
+    const startScreen=document.getElementById("startScreen");
+    const begin=(soundOn)=>{if(started)return;started=true;startScreen.hidden=true;built.startPlayback(soundOn)};
+    document.getElementById("soundOn").addEventListener("click",()=>begin(true));
+    document.getElementById("soundOff").addEventListener("click",()=>begin(false));
     const scene=built.scene,camera=built.camera;interactions=built.interactions;
-    const nearest=()=>{let found=null;for(const item of interactions){const distance=Math.hypot(camera.position.x-item.x,camera.position.z-item.z);if(distance<=2.6&&(!found||distance<found.distance))found={item,distance}}return found&&found.item};
+    const nearest=()=>{let found=null;for(const item of interactions){const distance=built.interactionDistance(item,camera.position);if(distance<=2.6&&(!found||distance<found.distance))found={item,distance}}return found&&found.item};
     const leave=()=>{if(!active)return;try{active.mesh.releasePointerEvents()}catch{}camera.attachControl(canvas,true);active=null;exitButton.classList.remove("visible");crosshair.style.display="block"};
-    const interact=()=>{const item=nearest();if(!item)return;if(item.type==="direct"){item.video.muted=false;if(item.video.paused)item.video.play().catch(()=>notify("動画を再生できません"));else item.video.pause();return}if(document.pointerLockElement)document.exitPointerLock();camera.detachControl();item.mesh.capturePointerEvents();active=item;exitButton.classList.add("visible");crosshair.style.display="none"};
+    const interact=()=>{if(!started)return;const item=nearest();if(!item)return;if(item.type==="link"){openLink(item);return}if(item.type==="script"){runScript(item);return}if(item.type==="direct"){if(item.video.paused)item.video.play().catch(()=>notify("動画を再生できません"));else item.video.pause();return}if(document.pointerLockElement)document.exitPointerLock();camera.detachControl();item.mesh.capturePointerEvents();active=item;exitButton.classList.add("visible");crosshair.style.display="none"};
     exitButton.addEventListener("click",leave);
     window.addEventListener("keydown",event=>{if(event.key.toLowerCase()==="e"&&!active)interact();if(event.key==="Escape"&&active)leave()});
     canvas.addEventListener("click",()=>{if(!active&&document.pointerLockElement!==canvas)canvas.requestPointerLock()});
-    engine.runRenderLoop(()=>{scene.render();const item=active?null:nearest();prompt.classList.toggle("visible",Boolean(item));if(item)prompt.querySelector("span").textContent=item.label+"を"+(item.type==="direct"?"再生 / 停止":"操作")});
+    engine.runRenderLoop(()=>{scene.render();const item=active||!started?null:nearest();prompt.classList.toggle("visible",Boolean(item));if(item)prompt.querySelector("span").textContent=item.label+"を"+({direct:"再生 / 停止",link:"開く",script:"実行"}[item.type]||"操作")});
     window.addEventListener("resize",()=>engine.resize());
   <\/script>
 </body>
@@ -1763,18 +2411,18 @@
     }
     if (!requirePlayerStart()) return;
     if (!validateExhibits()) return;
-    downloadText("my-museum.html", exportedHtml(roomData(), findCameraStart()), "text/html");
-    showToast("美術館HTMLを出力しました");
+    downloadText("room.html", exportedHtml(roomData(), findCameraStart()), "text/html");
+    showToast("ROOMのHTMLを出力しました");
   }
 
   function commitExhibitField(field, rawValue) {
     const exhibit = selectedExhibit();
     if (!exhibit) return;
     remember();
-    if (field === "name" || field === "url") exhibit[field] = String(rawValue).trim();
+    if (field === "name" || (field === "url" && exhibit.type !== "interaction")) exhibit[field] = String(rawValue).trim();
     if (field === "width") {
       exhibit.width = clamp(Number(rawValue) || 0.25, 0.25, 20);
-      if (exhibit.type !== "model") {
+      if (!isFloorItem(exhibit)) {
         const placement = mediaPlacement(exhibit);
         if (placement) {
           exhibit.width = Math.min(exhibit.width, placement.length);
@@ -1784,14 +2432,27 @@
       }
     }
     if (field === "height") exhibit.height = clamp(Number(rawValue) || 0.25, 0.25, 10);
-    if (field === "depth" && exhibit.type === "model") exhibit.depth = clamp(Number(rawValue) || 0.25, 0.25, 20);
+    if (field === "depth" && isFloorItem(exhibit)) exhibit.depth = clamp(Number(rawValue) || 0.25, 0.25, 20);
     if (field === "rotation" && exhibit.type === "model") exhibit.rotation = clamp(Number(rawValue) || 0, -180, 180);
-    if (field === "mountingHeight" && exhibit.type !== "model") exhibit.mountingHeight = clamp(Number(rawValue) || 0.25, 0.25, 5);
+    if (field === "mountingHeight" && !isFloorItem(exhibit)) exhibit.mountingHeight = clamp(Number(rawValue) || 0.25, 0.25, WALL_HEIGHT_MAX);
+    if (field === "newTab" && exhibit.type === "link") exhibit.newTab = Boolean(rawValue);
+    if (field === "autoJump" && exhibit.type === "link") exhibit.autoJump = Boolean(rawValue);
+    if (field === "showArea" && ["link", "interaction"].includes(exhibit.type)) exhibit.showArea = Boolean(rawValue);
+    if (field === "script" && exhibit.type === "interaction") exhibit.script = String(rawValue);
+    if (field === "url" && exhibit.type === "link" && exhibit.url && !safeLinkUrl(exhibit.url)) showToast("リンク先は http:// か https:// で始まるURL、または相対パスにしてください", true);
     if (field === "collision" && exhibit.type === "model") exhibit.collision = Boolean(rawValue);
     if (field === "autoplay" && exhibit.type === "video") exhibit.autoplay = Boolean(rawValue);
-    if (exhibit.type !== "model") {
-      exhibit.height = Math.min(exhibit.height, WALL_HEIGHT);
-      exhibit.mountingHeight = clamp(exhibit.mountingHeight, exhibit.height / 2, WALL_HEIGHT - exhibit.height / 2);
+    if (field === "loop" && exhibit.type === "video") exhibit.loop = Boolean(rawValue);
+    if (field === "angle" && exhibit.type === "image") exhibit.angle = imageAngle({ angle: rawValue });
+    if (field === "transparent" && exhibit.type === "image") exhibit.transparent = Boolean(rawValue);
+    if (field === "flat" && exhibit.type === "image") exhibit.flat = Boolean(rawValue);
+    if (field === "volume" && exhibit.type === "video") exhibit.volume = clamp((Number(rawValue) || 0) / 100, 0, 1);
+    if (field === "hearingDistance" && exhibit.type === "video") exhibit.hearingDistance = clamp(Number(rawValue) || DEFAULT_HEARING_DISTANCE, HEARING_DISTANCE_MIN, HEARING_DISTANCE_MAX);
+    if (["image", "video"].includes(exhibit.type)) {
+      const placement = mediaPlacement(exhibit);
+      const wallHeight = placement ? placement.wallHeight : state.wallHeight;
+      exhibit.height = Math.min(exhibit.height, wallHeight);
+      exhibit.mountingHeight = clamp(exhibit.mountingHeight, exhibit.height / 2, wallHeight - exhibit.height / 2);
     }
     renderPlan();
     updateStatus();
@@ -1811,6 +2472,8 @@
   document.getElementById("exportButton").addEventListener("click", exportHtml);
   document.getElementById("planTab").addEventListener("click", () => switchView("plan"));
   document.getElementById("previewTab").addEventListener("click", () => switchView("preview"));
+  document.getElementById("previewSoundOn").addEventListener("click", () => startPreviewPlayback(true));
+  document.getElementById("previewSoundOff").addEventListener("click", () => startPreviewPlayback(false));
   document.getElementById("exhibitName").addEventListener("change", (event) => commitExhibitField("name", event.target.value));
   document.getElementById("exhibitUrl").addEventListener("change", (event) => commitExhibitField("url", event.target.value));
   document.getElementById("exhibitWidth").addEventListener("change", (event) => commitExhibitField("width", event.target.value));
@@ -1819,7 +2482,26 @@
   document.getElementById("exhibitRotation").addEventListener("change", (event) => commitExhibitField("rotation", event.target.value));
   document.getElementById("exhibitMountingHeight").addEventListener("change", (event) => commitExhibitField("mountingHeight", event.target.value));
   document.getElementById("exhibitCollision").addEventListener("change", (event) => commitExhibitField("collision", event.target.checked));
+  document.getElementById("exhibitNewTab").addEventListener("change", (event) => commitExhibitField("newTab", event.target.checked));
+  document.getElementById("exhibitAutoJump").addEventListener("change", (event) => commitExhibitField("autoJump", event.target.checked));
+  document.getElementById("exhibitShowArea").addEventListener("change", (event) => commitExhibitField("showArea", event.target.checked));
+  document.getElementById("exhibitScript").addEventListener("change", (event) => commitExhibitField("script", event.target.value));
+  document.getElementById("wallHeightInput").addEventListener("change", (event) => commitWallSize("height", event.target.value));
+  document.getElementById("wallThicknessInput").addEventListener("change", (event) => commitWallSize("thickness", event.target.value));
+  document.getElementById("globalWallHeight").addEventListener("change", (event) => commitGlobalWallSize("height", event.target.value));
+  document.getElementById("globalWallThickness").addEventListener("change", (event) => commitGlobalWallSize("thickness", event.target.value));
+  document.getElementById("globalWalkSpeed").addEventListener("change", (event) => commitWalkSpeed(event.target.value));
   document.getElementById("exhibitAutoplay").addEventListener("change", (event) => commitExhibitField("autoplay", event.target.checked));
+  document.getElementById("exhibitLoop").addEventListener("change", (event) => commitExhibitField("loop", event.target.checked));
+  // Sliders: show the value while dragging, record one history entry when released.
+  document.getElementById("exhibitVolume").addEventListener("input", updateRangeOutputs);
+  document.getElementById("exhibitVolume").addEventListener("change", (event) => commitExhibitField("volume", event.target.value));
+  document.getElementById("exhibitHearingDistance").addEventListener("input", updateRangeOutputs);
+  document.getElementById("exhibitAngle").addEventListener("input", updateRangeOutputs);
+  document.getElementById("exhibitAngle").addEventListener("change", (event) => commitExhibitField("angle", event.target.value));
+  document.getElementById("exhibitTransparent").addEventListener("change", (event) => commitExhibitField("transparent", event.target.checked));
+  document.getElementById("exhibitFlat").addEventListener("change", (event) => commitExhibitField("flat", event.target.checked));
+  document.getElementById("exhibitHearingDistance").addEventListener("change", (event) => commitExhibitField("hearingDistance", event.target.value));
   document.getElementById("deleteExhibitButton").addEventListener("click", () => {
     if (state.selectedExhibitId) removeExhibit(state.selectedExhibitId);
   });
@@ -1858,6 +2540,8 @@
   });
 
   window.addEventListener("keydown", (event) => {
+    const target = event.target;
+    if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
     if (event.key.toLowerCase() === "e" && document.getElementById("previewView").classList.contains("is-active")) {
       event.preventDefault();
       activateNearestInteraction();
@@ -1884,7 +2568,7 @@
       return;
     }
     if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
-    const shortcuts = { v: "select", h: "wall-h", j: "wall-v", f: "freehand", g: "fill", e: "erase", p: "start", m: "model", i: "image", o: "video" };
+    const shortcuts = { v: "select", h: "wall-h", j: "wall-v", f: "freehand", g: "fill", e: "erase", p: "start", m: "model", i: "image", o: "video", l: "link", k: "interaction" };
     const tool = shortcuts[event.key.toLowerCase()];
     if (tool) setTool(tool);
   });

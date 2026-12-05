@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ROOM</title>
+  <style>
+    *{box-sizing:border-box}html,body,#renderCanvas{width:100%;height:100%;margin:0;overflow:hidden}body{background:#b8bfc4;font-family:system-ui,sans-serif}#renderCanvas{display:block;outline:none;touch-action:none}.guide{position:fixed;z-index:20;top:16px;left:16px;padding:10px 13px;color:#f5f2ed;background:rgba(24,22,20,.72);border:1px solid rgba(255,255,255,.16);border-radius:8px;pointer-events:none;backdrop-filter:blur(8px)}.guide strong,.guide span{display:block}.guide strong{font-size:13px}.guide span{margin-top:3px;color:#c7c1b8;font-size:10px}.crosshair{position:fixed;z-index:20;top:50%;left:50%;width:6px;height:6px;border:1px solid white;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}.prompt{position:fixed;z-index:25;left:50%;bottom:28px;display:none;align-items:center;gap:8px;padding:8px 12px;color:white;background:rgba(30,29,27,.84);border:1px solid rgba(255,255,255,.18);border-radius:7px;transform:translateX(-50%);pointer-events:none}.prompt.visible{display:flex}.prompt b{display:grid;place-items:center;width:24px;height:24px;color:#2f2c28;background:white;border-radius:4px}.exit{position:fixed;z-index:40;top:16px;right:16px;display:none;padding:10px 14px;color:white;background:#bf5b36;border:1px solid #944129;border-radius:7px;font-weight:800;cursor:pointer}.exit.visible{display:block}.message{position:fixed;z-index:30;left:50%;top:16px;display:none;padding:9px 13px;color:white;background:#a74035;border-radius:7px;transform:translateX(-50%);font-size:11px}.message.visible{display:block}.start{position:fixed;z-index:50;inset:0;display:grid;place-items:center;padding:16px;background:rgba(20,19,18,.58);backdrop-filter:blur(3px)}.start[hidden]{display:none}.start-card{width:min(340px,100%);padding:24px 22px 20px;color:#f4f1ea;text-align:center;background:rgba(28,27,25,.92);border:1px solid rgba(255,255,255,.14);border-radius:10px;box-shadow:0 18px 40px rgba(0,0,0,.3)}.start-card h1{margin:0 0 6px;font-family:Georgia,serif;font-size:22px;font-weight:500}.start-card p{margin:0 0 18px;color:#bebbb5;font-size:12px}.start-actions{display:grid;gap:8px}.start-button{padding:11px 14px;color:#f4f1ea;background:transparent;border:1px solid rgba(255,255,255,.3);border-radius:7px;font-size:13px;font-weight:800;cursor:pointer}.start-button.primary{color:white;background:#bf5b36;border-color:#944129}
+  </style>
+</head>
+<body>
+  <div class="guide"><strong>ROOM</strong><span>クリック：視点操作　WASD / 矢印：移動　E：操作</span></div>
+  <div id="crosshair" class="crosshair"></div>
+  <div id="prompt" class="prompt"><b>E</b><span>操作</span></div>
+  <button id="exit" class="exit" type="button">展示に戻る</button>
+  <div id="message" class="message"></div>
+  <div id="startScreen" class="start"><div class="start-card"><h1>ROOM</h1><p>動画の音の有無を選んでください。</p><div class="start-actions"><button id="soundOn" class="start-button primary" type="button">音ありで入館</button><button id="soundOff" class="start-button" type="button">音なしで入館</button></div></div></div>
+  <canvas id="renderCanvas"></canvas>
+  <script src="https://cdn.babylonjs.com/babylon.js"></script>
+  <script src="https://cdn.babylonjs.com/loaders/babylonjs.loaders.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/babylonjs-addons@9.32.0/babylonjs.addons.min.js"></script>
+  <script>
+    const room={"walls":[{"start":{"x":-3.875,"z":-5.125},"end":{"x":6.125,"z":-5.125},"height":5,"thickness":0.15},{"start":{"x":-3.875,"z":5.125},"end":{"x":5.875,"z":5.125},"height":5,"thickness":0.15},{"start":{"x":6.125,"z":-5.125},"end":{"x":6.125,"z":5.125},"height":5,"thickness":0.15},{"start":{"x":-3.875,"z":-5.125},"end":{"x":-3.875,"z":5.125},"height":5,"thickness":0.15}],"floors":[{"x":-4,"z":-5.25,"width":10.25,"depth":10.5}],"wallHeight":5,"wallThickness":0.15,"walkSpeed":1.3,"floorThickness":0.08,"exhibits":[{"id":"exhibit-mx9yg3xk-6","type":"image","name":"画像","url":"art.jpg","x":6.025,"z":-1.6101036269430047,"directionX":0,"directionZ":1,"side":1,"width":3.5621761658031086,"height":1.2,"mountingHeight":1.5,"autoplay":false,"angle":0,"transparent":false,"flat":false},{"id":"exhibit-mx9yg5pc-7","type":"image","name":"画像","url":"statusup.gif","x":1.6670984455958546,"z":2.65,"directionX":1,"directionZ":0,"side":1,"width":3,"height":3,"mountingHeight":1.5,"autoplay":false,"angle":-125.1,"transparent":true,"flat":true},{"id":"exhibit-mx9yg976-8","type":"video","name":"動画","url":"https://www.nicovideo.jp/watch/sm9","x":1.367875647668395,"z":-5.025,"directionX":1,"directionZ":0,"side":1,"width":4.4455958549222805,"height":3,"mountingHeight":1.5,"autoplay":true,"loop":true,"volume":1,"hearingDistance":6},{"id":"exhibit-mx9ygdnc-9","type":"model","name":"3Dオブジェクト","url":"P4_azumaya.glb","x":1,"z":-1.375,"width":2.5,"depth":2.25,"height":1.5,"rotation":0,"collision":true,"collisionSegments":[{"start":{"x":-0.25,"z":-2.5},"end":{"x":2.25,"z":-2.5},"height":1.5},{"start":{"x":2.25,"z":-2.5},"end":{"x":2.25,"z":-0.25},"height":1.5},{"start":{"x":2.25,"z":-0.25},"end":{"x":-0.25,"z":-0.25},"height":1.5},{"start":{"x":-0.25,"z":-0.25},"end":{"x":-0.25,"z":-2.5},"height":1.5}]}]};
+    const start={"x":-2.875,"z":3.625};
+    function buildBabylonScene(engine, canvas, data, cameraStart, hooks = {}) {
+    const scene = new BABYLON.Scene(engine);
+    // HtmlMesh shows iframes through transparent canvas pixels. With premultiplied alpha,
+    // a non-black clear color at alpha 0 is composited additively and washes them out,
+    // so clear to fully transparent black; the sky color comes from the CSS behind the canvas.
+    scene.clearColor = new BABYLON.Color4(0, 0, 0, 0);
+    scene.collisionsEnabled = true;
+    scene.gravity = new BABYLON.Vector3(0, -0.18, 0);
+    const interactions = [];
+
+    const camera = new BABYLON.UniversalCamera("visitor", new BABYLON.Vector3(cameraStart.x, 1.7, cameraStart.z), scene);
+    camera.attachControl(canvas, true);
+    camera.minZ = 0.05;
+    camera.inertia = 0.2;
+    // Babylon adds speed * sqrt(10) / fps to the move each frame and keeps "inertia" of it
+    // per frame, so the steady walking pace is speed * sqrt(10) / (1 - inertia) m/s at any
+    // frame rate. Solve that for the walk speed set in the space settings (m/s).
+    camera.speed = (data.walkSpeed || 1.3) * (1 - camera.inertia) / Math.sqrt(10);
+    camera.angularSensibility = 3200;
+    camera.checkCollisions = true;
+    camera.applyGravity = true;
+    camera.ellipsoid = new BABYLON.Vector3(0.35, 0.9, 0.35);
+    camera.ellipsoidOffset = new BABYLON.Vector3(0, -0.8, 0);
+    camera.keysUp.push(87);
+    camera.keysDown.push(83);
+    camera.keysLeft.push(65);
+    camera.keysRight.push(68);
+
+    const ambient = new BABYLON.HemisphericLight("ambient", new BABYLON.Vector3(0, 1, 0), scene);
+    ambient.intensity = 0.75;
+    ambient.groundColor = new BABYLON.Color3(0.25, 0.25, 0.25);
+    const sun = new BABYLON.DirectionalLight("sun", new BABYLON.Vector3(-0.4, -1, 0.3), scene);
+    sun.position = new BABYLON.Vector3(4, 10, -4);
+    sun.intensity = 0.55;
+
+    const material = (name, color) => {
+      const value = new BABYLON.StandardMaterial(name, scene);
+      value.diffuseColor = BABYLON.Color3.FromHexString(color);
+      value.specularColor = new BABYLON.Color3(0.06, 0.06, 0.06);
+      return value;
+    };
+    const wallMaterial = material("wallMaterial", "#76503b");
+    const floorMaterial = material("floorMaterial", "#808487");
+    const frameMaterial = material("frameMaterial", "#2f2924");
+    const placeholderMaterial = material("placeholderMaterial", "#6f58a8");
+
+    data.floors.forEach((floor, index) => {
+      const mesh = BABYLON.MeshBuilder.CreateBox(`floor-${index}`, { width: floor.width, height: data.floorThickness, depth: floor.depth }, scene);
+      mesh.position.set(floor.x + floor.width / 2, -data.floorThickness / 2, floor.z + floor.depth / 2);
+      mesh.material = floorMaterial;
+      mesh.checkCollisions = true;
+    });
+
+    data.walls.forEach((wall, index) => {
+      const dx = wall.end.x - wall.start.x;
+      const dz = wall.end.z - wall.start.z;
+      const length = Math.hypot(dx, dz);
+      const height = wall.height || data.wallHeight;
+      const thickness = wall.thickness || data.wallThickness;
+      const mesh = BABYLON.MeshBuilder.CreateBox(`wall-${index}`, { width: length + thickness, height, depth: thickness }, scene);
+      mesh.position.set((wall.start.x + wall.end.x) / 2, height / 2, (wall.start.z + wall.end.z) / 2);
+      mesh.rotation.y = -Math.atan2(dz, dx);
+      mesh.material = wallMaterial;
+      mesh.checkCollisions = true;
+    });
+
+    function videoSource(url) {
+      const value = String(url || "").trim();
+      let match = value.match(/(?:youtube\.com\/(?:watch\?[^#]*v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{6,})/i);
+      if (match) return { kind: "youtube", id: match[1] };
+      match = value.match(/nicovideo\.jp\/watch\/([\w-]+)/i) || value.match(/embed\.nicovideo\.jp\/watch\/([\w-]+)/i);
+      if (match) return { kind: "niconico", id: match[1] };
+      return { kind: "direct", url: value };
+    }
+
+    function orientWallItem(node, exhibit) {
+      const angle = Math.atan2(exhibit.directionZ, exhibit.directionX);
+      node.position.set(exhibit.x, exhibit.mountingHeight, exhibit.z);
+      node.rotation.y = -angle + (exhibit.side < 0 ? Math.PI : 0);
+    }
+
+    function createFrame(exhibit, depth = 0.045) {
+      const frame = BABYLON.MeshBuilder.CreateBox(`frame-${exhibit.id}`, { width: exhibit.width + 0.09, height: exhibit.height + 0.09, depth }, scene);
+      orientWallItem(frame, exhibit);
+      // Push the frame toward the wall so it sits behind the media plane (with a small gap
+      // to avoid z-fighting); otherwise its front face covers the image / video.
+      const angle = Math.atan2(exhibit.directionZ, exhibit.directionX);
+      const offset = depth / 2 + 0.005;
+      frame.position.x += Math.sin(angle) * offset * exhibit.side;
+      frame.position.z -= Math.cos(angle) * offset * exhibit.side;
+      frame.material = frameMaterial;
+      return frame;
+    }
+
+    function createPlane(exhibit, exhibitMaterial) {
+      const plane = BABYLON.MeshBuilder.CreatePlane(`media-${exhibit.id}`, { width: exhibit.width, height: exhibit.height, sideOrientation: BABYLON.Mesh.DOUBLESIDE }, scene);
+      orientWallItem(plane, exhibit);
+      plane.material = exhibitMaterial;
+      return plane;
+    }
+
+    function createFallback(exhibit, message) {
+      if (exhibit.type === "model") {
+        const box = BABYLON.MeshBuilder.CreateBox(`fallback-${exhibit.id}`, { width: exhibit.width, height: exhibit.height, depth: exhibit.depth }, scene);
+        box.position.set(exhibit.x, exhibit.height / 2, exhibit.z);
+        box.rotation.y = -(exhibit.rotation || 0) * Math.PI / 180;
+        box.material = placeholderMaterial;
+      } else {
+        const fallbackMaterial = material(`fallback-material-${exhibit.id}`, exhibit.type === "video" ? "#6d3038" : "#275b68");
+        fallbackMaterial.emissiveColor = fallbackMaterial.diffuseColor.scale(0.35);
+        if (!(exhibit.type === "image" && exhibit.flat)) createFrame(exhibit);
+        createPlane(exhibit, fallbackMaterial);
+      }
+      if (hooks.onLoadError) hooks.onLoadError(exhibit, message);
+    }
+
+    function createCollision(segment, index, exhibitId) {
+      const dx = segment.end.x - segment.start.x;
+      const dz = segment.end.z - segment.start.z;
+      const length = Math.hypot(dx, dz);
+      const height = Math.max(0.5, segment.height || 1.5);
+      const collider = BABYLON.MeshBuilder.CreateBox(`collider-${exhibitId}-${index}`, { width: length, height, depth: 0.1 }, scene);
+      collider.position.set((segment.start.x + segment.end.x) / 2, height / 2, (segment.start.z + segment.end.z) / 2);
+      collider.rotation.y = -Math.atan2(dz, dx);
+      collider.visibility = 0;
+      collider.isPickable = false;
+      collider.checkCollisions = true;
+    }
+
+    async function loadModel(exhibit) {
+      if (!exhibit.url) {
+        createFallback(exhibit, "URLが未設定です");
+        return;
+      }
+      try {
+        const slash = exhibit.url.lastIndexOf("/");
+        const rootUrl = slash >= 0 ? exhibit.url.slice(0, slash + 1) : "";
+        const fileName = slash >= 0 ? exhibit.url.slice(slash + 1) : exhibit.url;
+        const result = await BABYLON.SceneLoader.ImportMeshAsync(null, rootUrl, fileName, scene);
+        const visibleMeshes = result.meshes.filter((mesh) => mesh.getBoundingInfo && mesh.getTotalVertices && mesh.getTotalVertices() > 0);
+        if (!visibleMeshes.length) throw new Error("表示可能なメッシュがありません");
+        const wrapper = new BABYLON.TransformNode(`model-${exhibit.id}`, scene);
+        const inner = new BABYLON.TransformNode(`model-inner-${exhibit.id}`, scene);
+        inner.parent = wrapper;
+        result.meshes.filter((mesh) => !mesh.parent).forEach((mesh) => { mesh.parent = inner; });
+        visibleMeshes.forEach((mesh) => mesh.computeWorldMatrix(true));
+        let minimum = new BABYLON.Vector3(Infinity, Infinity, Infinity);
+        let maximum = new BABYLON.Vector3(-Infinity, -Infinity, -Infinity);
+        for (const mesh of visibleMeshes) {
+          const box = mesh.getBoundingInfo().boundingBox;
+          minimum = BABYLON.Vector3.Minimize(minimum, box.minimumWorld);
+          maximum = BABYLON.Vector3.Maximize(maximum, box.maximumWorld);
+        }
+        const size = maximum.subtract(minimum);
+        const scale = Math.min(exhibit.width / Math.max(size.x, 0.001), exhibit.height / Math.max(size.y, 0.001), exhibit.depth / Math.max(size.z, 0.001));
+        inner.position.set(-(minimum.x + maximum.x) / 2, -minimum.y, -(minimum.z + maximum.z) / 2);
+        wrapper.scaling.setAll(scale);
+        wrapper.rotation.y = -(exhibit.rotation || 0) * Math.PI / 180;
+        wrapper.position.set(exhibit.x, 0, exhibit.z);
+        result.animationGroups.forEach((group) => group.start(true));
+      } catch (error) {
+        createFallback(exhibit, error && error.message ? error.message : "モデルを読み込めません");
+      }
+    }
+
+    // ---- Video playback and distance-based volume ------------------------------------
+    // Nothing plays until startPlayback(soundOn) is called from the start screen, so the
+    // visitor's click is the user gesture browsers require before playing with sound.
+    // Every frame each video's level = its volume setting x distanceGain (0 when sound is off).
+    const mediaPlayers = [];
+    const audioState = { started: false, soundOn: false };
+    const notice = (text) => { if (hooks.onNotice) hooks.onNotice(text); };
+
+    // Within 80% of the hearing distance: full volume; 90%: 50%; 100%: 10%;
+    // linear in between, silent beyond the hearing distance.
+    function distanceGain(distance, hearingDistance) {
+      const ratio = distance / Math.max(hearingDistance, 0.001);
+      if (ratio <= 0.8) return 1;
+      if (ratio <= 0.9) return 1 - (ratio - 0.8) / 0.1 * 0.5;
+      if (ratio <= 1) return 0.5 - (ratio - 0.9) / 0.1 * 0.4;
+      return 0;
+    }
+
+    function updateAudio(force) {
+      if (!audioState.started) return;
+      const position = camera.position;
+      for (const player of mediaPlayers) {
+        const gain = audioState.soundOn ? player.volume * distanceGain(Math.hypot(position.x - player.x, position.z - player.z), player.hearingDistance) : 0;
+        const level = Math.round(gain * 100) / 100;
+        // Players are only told about changes of 1% or more.
+        if (!force && level === player.level) continue;
+        player.level = level;
+        player.setLevel(level);
+      }
+    }
+    scene.onBeforeRenderObservable.add(() => updateAudio(false));
+
+    function startPlayback(soundOn) {
+      if (audioState.started) return;
+      audioState.started = true;
+      audioState.soundOn = Boolean(soundOn);
+      updateAudio(true);
+      for (const player of mediaPlayers) if (player.autoplay) player.play();
+    }
+
+    function registerPlayer(exhibit, controls) {
+      const volume = Number(exhibit.volume);
+      const hearingDistance = Number(exhibit.hearingDistance);
+      mediaPlayers.push({
+        x: exhibit.x,
+        z: exhibit.z,
+        autoplay: Boolean(exhibit.autoplay),
+        volume: Number.isFinite(volume) ? Math.min(Math.max(volume, 0), 1) : 1,
+        hearingDistance: Number.isFinite(hearingDistance) && hearingDistance > 0 ? hearingDistance : 6,
+        level: -1,
+        setLevel: controls.setLevel,
+        play: controls.play,
+      });
+    }
+
+    function listenForMessages(handler) {
+      window.addEventListener("message", handler);
+      scene.onDisposeObservable.add(() => window.removeEventListener("message", handler));
+    }
+
+    const soundRefused = (exhibit) => notice(`${exhibit.name || "動画"}は音ありで再生できないため、ミュートで再生します`);
+
+    // YouTube: controlled through the embed's postMessage API (enablejsapi=1). The player
+    // starts muted; levels and play requests made before it is ready are applied on ready.
+    const YOUTUBE_ORIGIN = "https://www.youtube.com";
+    function youtubeControls(iframe, exhibit) {
+      let ready = false;
+      let playRequested = false;
+      let currentLevel = -1;
+      let playerState = -1;
+      let handshakeTimer = 0;
+      const post = (message) => { if (iframe.contentWindow) iframe.contentWindow.postMessage(JSON.stringify(message), YOUTUBE_ORIGIN); };
+      const command = (func, args = []) => post({ event: "command", func, args });
+      const applyLevel = () => {
+        if (currentLevel <= 0) {
+          command("mute");
+        } else {
+          command("unMute");
+          command("setVolume", [Math.round(currentLevel * 100)]);
+        }
+      };
+      const play = () => {
+        command("playVideo");
+        // If the browser refused to start with sound, fall back to muted playback.
+        setTimeout(() => {
+          if (scene.isDisposed || currentLevel <= 0 || playerState === 1 || playerState === 3) return;
+          command("mute");
+          command("playVideo");
+          soundRefused(exhibit);
+        }, 3000);
+      };
+      listenForMessages((event) => {
+        if (event.origin !== YOUTUBE_ORIGIN || event.source !== iframe.contentWindow) return;
+        let message = event.data;
+        if (typeof message === "string") {
+          try { message = JSON.parse(message); } catch { return; }
+        }
+        if (!message || typeof message !== "object") return;
+        if (message.info && typeof message.info.playerState === "number") playerState = message.info.playerState;
+        if (message.event === "onStateChange" && typeof message.info === "number") playerState = message.info;
+        if (!ready && (message.event === "onReady" || message.event === "initialDelivery")) {
+          ready = true;
+          clearInterval(handshakeTimer);
+          if (currentLevel >= 0) applyLevel();
+          if (playRequested) play();
+        }
+      });
+      // Ask the player to report its state; repeat until it answers (it may still be loading).
+      iframe.addEventListener("load", () => {
+        let tries = 0;
+        clearInterval(handshakeTimer);
+        handshakeTimer = setInterval(() => {
+          if (ready || ++tries > 60) { clearInterval(handshakeTimer); return; }
+          post({ event: "listening", id: `museum-${exhibit.id}`, channel: "widget" });
+        }, 250);
+      });
+      scene.onDisposeObservable.add(() => clearInterval(handshakeTimer));
+      return {
+        setLevel(level) {
+          currentLevel = level;
+          if (ready) applyLevel();
+        },
+        play() {
+          playRequested = true;
+          if (ready) play();
+        },
+      };
+    }
+
+    // niconico: the embed ignores ?autoplay=1, but with ?jsapi=1&playerId=... it accepts
+    // postMessage commands once it has reported "loadComplete".
+    const NICO_ORIGIN = "https://embed.nicovideo.jp";
+    const NICO_PLAYER = 0;
+    const NICO_CONTROLLER = 1;
+    const NICO_STATUS_ENDED = 4;
+    function niconicoControls(iframe, exhibit, playerId) {
+      let ready = false;
+      let playRequested = false;
+      let currentLevel = -1;
+      const send = (eventName, data) => {
+        if (iframe.contentWindow) iframe.contentWindow.postMessage({ sourceConnectorType: NICO_CONTROLLER, playerId, eventName, data }, NICO_ORIGIN);
+      };
+      const applyLevel = () => {
+        send("mute", { mute: currentLevel <= 0 });
+        if (currentLevel > 0) send("volumeChange", { volume: currentLevel });
+      };
+      listenForMessages((event) => {
+        const message = event.data;
+        if (event.origin !== NICO_ORIGIN || !message || message.sourceConnectorType !== NICO_PLAYER || message.playerId !== playerId) return;
+        if (message.eventName === "loadComplete" && !ready) {
+          ready = true;
+          if (currentLevel >= 0) applyLevel();
+          if (playRequested) send("play");
+        } else if (message.eventName === "playerStatusChange" && message.data && message.data.playerStatus === NICO_STATUS_ENDED && exhibit.loop) {
+          // "play" while ended restarts from the beginning.
+          send("play");
+        } else if (message.eventName === "player-error:video:play" && currentLevel > 0) {
+          // Playback with sound was refused: retry muted.
+          send("mute", { mute: true });
+          send("play");
+          soundRefused(exhibit);
+        }
+      });
+      return {
+        setLevel(level) {
+          currentLevel = level;
+          if (ready) applyLevel();
+        },
+        play() {
+          playRequested = true;
+          if (ready) send("play");
+        },
+      };
+    }
+
+    let htmlRenderer = null;
+    function createIframeVideo(exhibit, source) {
+      if (typeof ADDONS === "undefined" || !ADDONS.HtmlMesh) {
+        createFallback(exhibit, "HtmlMeshを読み込めません");
+        return;
+      }
+      if (!htmlRenderer) htmlRenderer = new ADDONS.HtmlMeshRenderer(scene, hooks.htmlContainerId ? { parentContainerId: hooks.htmlContainerId } : {});
+      const htmlMesh = new ADDONS.HtmlMesh(scene, `html-${exhibit.id}`, { captureOnPointerEnter: false });
+      const iframe = document.createElement("iframe");
+      const id = encodeURIComponent(source.id);
+      let controls;
+      if (source.kind === "youtube") {
+        const origin = /^https?:/.test(location.origin) ? `&origin=${encodeURIComponent(location.origin)}` : "";
+        const loop = exhibit.loop ? `&loop=1&playlist=${id}` : "";
+        iframe.src = `https://www.youtube.com/embed/${id}?enablejsapi=1&playsinline=1&autoplay=0&mute=1&rel=0${loop}${origin}`;
+        controls = youtubeControls(iframe, exhibit);
+      } else {
+        const playerId = `museum-${exhibit.id}`;
+        iframe.src = `https://embed.nicovideo.jp/watch/${id}?jsapi=1&playerId=${encodeURIComponent(playerId)}`;
+        controls = niconicoControls(iframe, exhibit, playerId);
+      }
+      registerPlayer(exhibit, controls);
+      iframe.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+      iframe.referrerPolicy = "strict-origin-when-cross-origin";
+      iframe.setAttribute("allowfullscreen", "");
+      iframe.style.background = "#111";
+      htmlMesh.setContent(iframe, exhibit.width, exhibit.height);
+      orientWallItem(htmlMesh, exhibit);
+      // The HTML element uses backface-visibility: hidden, so it must face the room
+      // (opposite of the default plane orientation used by orientWallItem).
+      htmlMesh.rotation.y += Math.PI;
+      createFrame(exhibit, 0.06);
+      // Stop the embedded player (and its sound) when the scene is thrown away.
+      scene.onDisposeObservable.add(() => {
+        iframe.src = "about:blank";
+        iframe.remove();
+      });
+      if (!exhibit.autoplay) interactions.push({ type: "iframe", mesh: htmlMesh, iframe, x: exhibit.x, z: exhibit.z, label: exhibit.name || "動画" });
+    }
+
+    function createDirectVideo(exhibit) {
+      if (!exhibit.url) {
+        createFallback(exhibit, "URLが未設定です");
+        return;
+      }
+      createFrame(exhibit);
+      const video = document.createElement("video");
+      video.src = exhibit.url;
+      video.crossOrigin = "anonymous";
+      video.playsInline = true;
+      video.loop = Boolean(exhibit.loop);
+      video.preload = exhibit.autoplay ? "auto" : "metadata";
+      video.muted = true;
+      video.autoplay = false;
+      const texture = new BABYLON.VideoTexture(`video-${exhibit.id}`, video, scene, true, true, BABYLON.Texture.TRILINEAR_SAMPLINGMODE, { autoPlay: false, loop: Boolean(exhibit.loop), autoUpdateTexture: true, muted: true });
+      const videoMaterial = new BABYLON.StandardMaterial(`video-material-${exhibit.id}`, scene);
+      videoMaterial.diffuseTexture = texture;
+      videoMaterial.emissiveTexture = texture;
+      videoMaterial.roughness = 1;
+      createPlane(exhibit, videoMaterial);
+      registerPlayer(exhibit, {
+        setLevel(level) {
+          video.volume = Math.min(Math.max(level, 0), 1);
+          video.muted = level <= 0;
+        },
+        play() {
+          video.play().catch(() => {
+            if (video.muted) return;
+            video.muted = true;
+            video.play().catch(() => {});
+            soundRefused(exhibit);
+          });
+        },
+      });
+      scene.onDisposeObservable.add(() => {
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      });
+      if (!exhibit.autoplay) interactions.push({ type: "direct", video, x: exhibit.x, z: exhibit.z, label: exhibit.name || "動画" });
+    }
+
+    // Guess an image MIME type from the URL so ImageDecoder can parse animated frames.
+    function imageMimeFromUrl(url) {
+      const clean = String(url).toLowerCase().split("?")[0].split("#")[0];
+      if (clean.endsWith(".gif")) return "image/gif";
+      if (clean.endsWith(".png")) return "image/png";
+      if (clean.endsWith(".webp")) return "image/webp";
+      if (clean.endsWith(".jpg") || clean.endsWith(".jpeg")) return "image/jpeg";
+      return "";
+    }
+
+    // Still image: upload once as a normal texture (the single / first frame).
+    function applyStillImageTexture(exhibit, imageMaterial) {
+      const texture = new BABYLON.Texture(exhibit.url, scene, true, false, BABYLON.Texture.TRILINEAR_SAMPLINGMODE, null, () => {
+        if (hooks.onLoadError) hooks.onLoadError(exhibit, "画像を読み込めません");
+      });
+      texture.hasAlpha = Boolean(exhibit.transparent);
+      imageMaterial.diffuseTexture = texture;
+      imageMaterial.emissiveTexture = texture;
+    }
+
+    // Detect an animated image (GIF / APNG / animated WebP) and, when found, play it by
+    // redrawing each decoded frame into a DynamicTexture. Anything else — a still image, a
+    // browser without ImageDecoder, or a fetch blocked by CORS — falls back to a still texture.
+    async function applyImageTexture(exhibit, imageMaterial) {
+      if (typeof ImageDecoder === "undefined") { applyStillImageTexture(exhibit, imageMaterial); return; }
+      let decoder = null;
+      try {
+        const response = await fetch(exhibit.url);
+        if (!response.ok) throw new Error("fetch failed");
+        const data = await response.arrayBuffer();
+        const type = response.headers.get("content-type") || imageMimeFromUrl(exhibit.url);
+        decoder = new ImageDecoder({ data, type });
+        await decoder.tracks.ready;
+        const track = decoder.tracks.selectedTrack;
+        if (!track || !track.animated || track.frameCount < 2) {
+          decoder.close();
+          applyStillImageTexture(exhibit, imageMaterial);
+          return;
+        }
+        const frames = [];
+        for (let index = 0; index < track.frameCount; index++) {
+          const decoded = await decoder.decode({ frameIndex: index });
+          const bitmap = await createImageBitmap(decoded.image);
+          // GIF frame delays of 0 render too fast; browsers clamp to ~100 ms, so match that.
+          frames.push({ bitmap, duration: Math.max(20, (decoded.image.duration || 100000) / 1000) });
+          decoded.image.close();
+        }
+        decoder.close();
+        decoder = null;
+        if (!frames.length) { applyStillImageTexture(exhibit, imageMaterial); return; }
+        const width = frames[0].bitmap.width;
+        const height = frames[0].bitmap.height;
+        const dynamic = new BABYLON.DynamicTexture(`image-anim-${exhibit.id}`, { width, height }, scene, true);
+        dynamic.hasAlpha = Boolean(exhibit.transparent);
+        const context = dynamic.getContext();
+        // A DynamicTexture samples upside down compared with the still BABYLON.Texture path
+        // (which both share the same 180° plane roll), so draw each frame vertically flipped
+        // to keep animated images oriented exactly like still ones.
+        const paint = (i) => {
+          context.clearRect(0, 0, width, height);
+          context.save();
+          context.translate(0, height);
+          context.scale(1, -1);
+          context.drawImage(frames[i].bitmap, 0, 0, width, height);
+          context.restore();
+          dynamic.update();
+        };
+        let index = 0;
+        let elapsed = 0;
+        paint(0);
+        imageMaterial.diffuseTexture = dynamic;
+        imageMaterial.emissiveTexture = dynamic;
+        const engine = scene.getEngine();
+        const observer = scene.onBeforeRenderObservable.add(() => {
+          elapsed += engine.getDeltaTime();
+          let advanced = false;
+          let guard = 0;
+          while (elapsed >= frames[index].duration && guard++ <= frames.length) {
+            elapsed -= frames[index].duration;
+            index = (index + 1) % frames.length;
+            advanced = true;
+          }
+          if (advanced) paint(index);
+        });
+        dynamic.onDisposeObservable.add(() => {
+          scene.onBeforeRenderObservable.remove(observer);
+          frames.forEach((frame) => { if (frame.bitmap.close) frame.bitmap.close(); });
+        });
+      } catch (error) {
+        if (decoder) { try { decoder.close(); } catch (ignore) { /* already closed */ } }
+        applyStillImageTexture(exhibit, imageMaterial);
+      }
+    }
+
+    function createImage(exhibit) {
+      if (!exhibit.url) {
+        createFallback(exhibit, "URLが未設定です");
+        return;
+      }
+      // "厚み無し" (flat): no frame box behind the plane, so the double-sided plane alone
+      // is shown and stays visible from both sides (e.g. from behind a transparent wall).
+      const frame = exhibit.flat ? null : createFrame(exhibit);
+      const imageMaterial = new BABYLON.StandardMaterial(`image-material-${exhibit.id}`, scene);
+      imageMaterial.roughness = 1;
+      // "透過" (transparent): let the texture's alpha channel punch through.
+      if (exhibit.transparent) {
+        imageMaterial.useAlphaFromDiffuseTexture = true;
+        imageMaterial.transparencyMode = BABYLON.Material.MATERIAL_ALPHABLEND;
+      }
+      // Still images upload once; animated GIF / APNG / WebP play via a DynamicTexture.
+      applyImageTexture(exhibit, imageMaterial);
+      const plane = createPlane(exhibit, imageMaterial);
+      // Seen from the room, the texture comes out turned 180 degrees, so add half a turn
+      // to show it upright at angle 0. The user's angle (degrees, + = clockwise as seen
+      // from the room) turns the picture and its frame around the wall normal.
+      const angle = Number(exhibit.angle) || 0;
+      const roll = Math.PI + angle * Math.PI / 180;
+      plane.rotation.z = roll;
+      if (frame) frame.rotation.z = roll;
+    }
+
+    // Link / interaction objects: a see-through colored box the visitor can walk into
+    // (no collision). Links with autoJump fire when the visitor steps inside; the others
+    // are used with the E key like videos. What "open" / "run" does is up to the host
+    // page (hooks.onLink / hooks.onScript), so the editor preview can just describe it.
+    const triggerColors = { link: "#2f7fbf", interaction: "#d39b2a" };
+    const autoLinks = [];
+    function createTrigger(exhibit) {
+      const box = BABYLON.MeshBuilder.CreateBox(`${exhibit.type}-${exhibit.id}`, { width: exhibit.width, height: exhibit.height, depth: exhibit.depth }, scene);
+      box.position.set(exhibit.x, exhibit.height / 2, exhibit.z);
+      const triggerMaterial = material(`${exhibit.type}-material-${exhibit.id}`, triggerColors[exhibit.type]);
+      triggerMaterial.emissiveColor = triggerMaterial.diffuseColor.scale(0.45);
+      triggerMaterial.alpha = 0.5;
+      box.material = triggerMaterial;
+      box.isPickable = false;
+      // Hidden areas still work as triggers; only the box is not drawn.
+      box.isVisible = exhibit.showArea !== false;
+      const rect = { minX: exhibit.x - exhibit.width / 2, maxX: exhibit.x + exhibit.width / 2, minZ: exhibit.z - exhibit.depth / 2, maxZ: exhibit.z + exhibit.depth / 2 };
+      const item = {
+        type: exhibit.type === "link" ? "link" : "script",
+        x: exhibit.x,
+        z: exhibit.z,
+        rect,
+        label: exhibit.name || (exhibit.type === "link" ? "リンク" : "インタラクション"),
+        url: exhibit.url || "",
+        newTab: Boolean(exhibit.newTab),
+        script: exhibit.script || "",
+        object: { id: exhibit.id, name: exhibit.name, x: exhibit.x, z: exhibit.z, width: exhibit.width, depth: exhibit.depth, height: exhibit.height, mesh: box },
+      };
+      if (exhibit.type === "link" && exhibit.autoJump !== false) autoLinks.push({ item, armed: false });
+      else interactions.push(item);
+    }
+    // A link fires once each time the visitor walks in; it is armed only after the visitor
+    // has been outside it (so starting inside a link does not jump away immediately).
+    scene.onBeforeRenderObservable.add(() => {
+      if (!autoLinks.length) return;
+      const { x, z } = camera.position;
+      for (const link of autoLinks) {
+        const { rect } = link.item;
+        const inside = x >= rect.minX && x <= rect.maxX && z >= rect.minZ && z <= rect.maxZ;
+        if (!inside) {
+          link.armed = true;
+        } else if (link.armed) {
+          link.armed = false;
+          if (hooks.onLink) hooks.onLink(link.item);
+        }
+      }
+    });
+
+    for (const exhibit of data.exhibits || []) {
+      if (exhibit.type === "link" || exhibit.type === "interaction") {
+        createTrigger(exhibit);
+      } else if (exhibit.type === "model") {
+        (exhibit.collisionSegments || []).forEach((segment, index) => createCollision(segment, index, exhibit.id));
+        loadModel(exhibit);
+      } else if (exhibit.type === "image") {
+        createImage(exhibit);
+      } else if (exhibit.type === "video") {
+        const source = videoSource(exhibit.url);
+        if (source.kind === "direct") createDirectVideo(exhibit);
+        else createIframeVideo(exhibit, source);
+      }
+    }
+
+    // Horizontal distance from the visitor to an interaction (0 inside a trigger box).
+    function interactionDistance(item, position) {
+      if (item.rect) {
+        const dx = Math.max(item.rect.minX - position.x, 0, position.x - item.rect.maxX);
+        const dz = Math.max(item.rect.minZ - position.z, 0, position.z - item.rect.maxZ);
+        return Math.hypot(dx, dz);
+      }
+      return Math.hypot(position.x - item.x, position.z - item.z);
+    }
+
+    if (hooks.onInteractions) hooks.onInteractions(interactions, camera);
+    return { scene, camera, interactions, startPlayback, interactionDistance };
+  }
+    const canvas=document.getElementById("renderCanvas");
+    const engine=new BABYLON.Engine(canvas,true,{stencil:true});
+    const prompt=document.getElementById("prompt"),exitButton=document.getElementById("exit"),crosshair=document.getElementById("crosshair"),message=document.getElementById("message");
+    let interactions=[],active=null,messageTimer=0,started=false;
+    const notify=(text)=>{message.textContent=text;message.classList.add("visible");clearTimeout(messageTimer);messageTimer=setTimeout(()=>message.classList.remove("visible"),2800)};
+    // Links: same tab or a new tab as set. A new tab opened without a key press may be
+    // blocked by the browser's popup blocker, so say so instead of failing silently.
+    const openLink=(link)=>{if(!link.url){notify("「"+link.label+"」のリンク先が設定されていません");return}if(link.newTab){if(document.pointerLockElement)document.exitPointerLock();const opened=window.open(link.url,"_blank","noopener");if(!opened)notify("新しいタブを開けませんでした（ポップアップがブロックされた可能性があります）");return}location.href=link.url};
+    const built=buildBabylonScene(engine,canvas,room,start,{onInteractions:(items)=>interactions=items,onLoadError:(item)=>notify((item.name||"展示物")+"を読み込めません"),onNotice:notify,onLink:openLink});
+    // Interaction objects run their JavaScript with "room" = { scene, camera, BABYLON, notify, object }.
+    const runScript=(item)=>{if(!item.script.trim()){notify("「"+item.label+"」にJavaScriptが設定されていません");return}try{new Function("room",item.script)({scene:built.scene,camera:built.camera,BABYLON,notify,object:item.object})}catch(error){notify("JavaScriptエラー："+(error&&error.message?error.message:error))}};
+    const startScreen=document.getElementById("startScreen");
+    const begin=(soundOn)=>{if(started)return;started=true;startScreen.hidden=true;built.startPlayback(soundOn)};
+    document.getElementById("soundOn").addEventListener("click",()=>begin(true));
+    document.getElementById("soundOff").addEventListener("click",()=>begin(false));
+    const scene=built.scene,camera=built.camera;interactions=built.interactions;
+    const nearest=()=>{let found=null;for(const item of interactions){const distance=built.interactionDistance(item,camera.position);if(distance<=2.6&&(!found||distance<found.distance))found={item,distance}}return found&&found.item};
+    const leave=()=>{if(!active)return;try{active.mesh.releasePointerEvents()}catch{}camera.attachControl(canvas,true);active=null;exitButton.classList.remove("visible");crosshair.style.display="block"};
+    const interact=()=>{if(!started)return;const item=nearest();if(!item)return;if(item.type==="link"){openLink(item);return}if(item.type==="script"){runScript(item);return}if(item.type==="direct"){if(item.video.paused)item.video.play().catch(()=>notify("動画を再生できません"));else item.video.pause();return}if(document.pointerLockElement)document.exitPointerLock();camera.detachControl();item.mesh.capturePointerEvents();active=item;exitButton.classList.add("visible");crosshair.style.display="none"};
+    exitButton.addEventListener("click",leave);
+    window.addEventListener("keydown",event=>{if(event.key.toLowerCase()==="e"&&!active)interact();if(event.key==="Escape"&&active)leave()});
+    canvas.addEventListener("click",()=>{if(!active&&document.pointerLockElement!==canvas)canvas.requestPointerLock()});
+    engine.runRenderLoop(()=>{scene.render();const item=active||!started?null:nearest();prompt.classList.toggle("visible",Boolean(item));if(item)prompt.querySelector("span").textContent=item.label+"を"+({direct:"再生 / 停止",link:"開く",script:"実行"}[item.type]||"操作")});
+    window.addEventListener("resize",()=>engine.resize());
+  </script>
+</body>
+</html>

@@ -3,8 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="壁と床を描き、Babylon.jsの3D美術館HTMLを書き出すフロアエディター" />
-    <title>Museum Floor Editor</title>
+    <meta name="description" content="壁と床を描き、Babylon.jsで歩き回れる3D空間のHTMLを書き出すエディター「ROOM」" />
+    <title>ROOM</title>
     <link rel="stylesheet" href="./app.css" />
   </head>
   <body>
@@ -12,7 +12,7 @@
       <header class="app-header">
         <div class="brand">
           <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
-          <div><h1>Museum Floor Editor</h1><p>PHASE 02 — EXHIBITION</p></div>
+          <div><h1>ROOM</h1><p></p></div>
         </div>
         <div class="header-actions" aria-label="ファイルと出力">
           <div class="history-actions">
@@ -47,23 +47,50 @@
               <button class="tool-button" type="button" data-tool="model"><span class="tool-icon icon-model" aria-hidden="true"></span><span><strong>3Dオブジェクト</strong><small>床に矩形を描く</small></span><kbd>M</kbd></button>
               <button class="tool-button" type="button" data-tool="image"><span class="tool-icon icon-image" aria-hidden="true"></span><span><strong>画像</strong><small>通常壁に沿ってドラッグ</small></span><kbd>I</kbd></button>
               <button class="tool-button" type="button" data-tool="video"><span class="tool-icon icon-video" aria-hidden="true"></span><span><strong>動画</strong><small>通常壁に沿ってドラッグ</small></span><kbd>O</kbd></button>
+              <button class="tool-button" type="button" data-tool="link"><span class="tool-icon icon-link" aria-hidden="true"></span><span><strong>リンク</strong><small>床に矩形を描く</small></span><kbd>L</kbd></button>
+              <button class="tool-button" type="button" data-tool="interaction"><span class="tool-icon icon-interaction" aria-hidden="true"></span><span><strong>インタラクション</strong><small>床に矩形を描く</small></span><kbd>K</kbd></button>
             </div>
+          </section>
+
+          <section id="wallProperties" class="panel-section inspector" hidden>
+            <div class="inspector-heading"><h2>選択中の壁</h2><span id="wallKindBadge" class="type-badge">WALL</span></div>
+            <div class="field-grid solid-wall-only">
+              <label class="field"><span>高さ (m)</span><input id="wallHeightInput" type="number" min="1" max="10" step="0.05" /></label>
+              <label class="field"><span>厚さ (m)</span><input id="wallThicknessInput" type="number" min="0.05" max="1" step="0.01" /></label>
+            </div>
+            <p class="hint solid-wall-only">この壁だけの値です。空間設定より優先されます。</p>
+            <p class="hint transparent-wall-only">透明壁は3Dに表示されないため、高さと厚さはありません。</p>
           </section>
 
           <section id="exhibitProperties" class="panel-section inspector" hidden>
             <div class="inspector-heading"><h2>選択中の展示物</h2><span id="exhibitTypeBadge" class="type-badge">MODEL</span></div>
             <label class="field"><span>名前</span><input id="exhibitName" type="text" maxlength="80" /></label>
-            <label class="field"><span>URL</span><textarea id="exhibitUrl" rows="3" spellcheck="false" placeholder="https://..."></textarea></label>
+            <label class="field url-field"><span id="exhibitUrlLabel">URL</span><textarea id="exhibitUrl" rows="3" spellcheck="false" placeholder="https://..."></textarea></label>
+            <label class="toggle-row link-only"><input id="exhibitNewTab" type="checkbox" /><span>別タブで開く</span></label>
+            <label class="toggle-row link-only"><input id="exhibitAutoJump" type="checkbox" /><span>近づいたら自動で移動</span></label>
+            <p class="hint link-only">自動移動OFFの場合は近づいてEキーで移動します。プレビューでは移動せず、移動先を表示するだけです。</p>
+            <label class="toggle-row trigger-only"><input id="exhibitShowArea" type="checkbox" /><span>3Dで領域を表示する</span></label>
+            <label class="field interaction-only"><span>JavaScript</span><textarea id="exhibitScript" class="code-input" rows="7" spellcheck="false" placeholder="room.notify(&quot;こんにちは&quot;);"></textarea></label>
+            <p class="hint interaction-only">近づいてEキーを押すと実行します（書き出したHTMLのみ。プレビューでは実行しません）。<code>room.scene</code>・<code>room.camera</code>・<code>room.BABYLON</code>・<code>room.notify(文字)</code>・<code>room.object</code> が使えます。</p>
             <div class="field-grid">
               <label class="field"><span>幅 (m)</span><input id="exhibitWidth" type="number" min="0.25" max="20" step="0.25" /></label>
               <label class="field"><span>高さ (m)</span><input id="exhibitHeight" type="number" min="0.25" max="10" step="0.25" /></label>
-              <label class="field model-only"><span>奥行 (m)</span><input id="exhibitDepth" type="number" min="0.25" max="20" step="0.25" /></label>
+              <label class="field floor-only"><span>奥行 (m)</span><input id="exhibitDepth" type="number" min="0.25" max="20" step="0.25" /></label>
               <label class="field model-only"><span>回転 (°)</span><input id="exhibitRotation" type="number" min="-180" max="180" step="5" /></label>
-              <label class="field wall-media-only"><span>中心高 (m)</span><input id="exhibitMountingHeight" type="number" min="0.25" max="5" step="0.1" /></label>
+              <label class="field wall-media-only"><span>中心高 (m)</span><input id="exhibitMountingHeight" type="number" min="0.25" max="10" step="0.1" /></label>
             </div>
+            <label class="field range-field image-only"><span>角度 <output id="exhibitAngleValue">0.0°</output></span><input id="exhibitAngle" type="range" min="-180" max="180" step="0.1" /></label>
+            <p class="hint image-only">0°で正位置です。＋で時計回りに回ります。スライダーを選んで←→キーを押すと0.1°ずつ調整できます。</p>
+            <label class="toggle-row image-only"><input id="exhibitTransparent" type="checkbox" /><span>透過（画像の透明部分を抜く）</span></label>
+            <label class="toggle-row image-only"><input id="exhibitFlat" type="checkbox" /><span>厚み無し（フレームを付けない）</span></label>
+            <p class="hint image-only">厚み無しにすると両面に表示されます。透明壁へ透過画像を貼ると、裏側へ回り込んだとき反転して見えます。</p>
             <label class="toggle-row model-only"><input id="exhibitCollision" type="checkbox" /><span>矩形の辺に当たり判定を作る</span></label>
-            <label class="toggle-row video-only"><input id="exhibitAutoplay" type="checkbox" /><span>自動再生（ミュート）</span></label>
-            <p id="videoModeHint" class="hint video-only">OFFの場合は動画へ近づいてEキーで操作します。</p>
+            <label class="toggle-row video-only"><input id="exhibitAutoplay" type="checkbox" /><span>自動再生</span></label>
+            <label class="toggle-row video-only"><input id="exhibitLoop" type="checkbox" /><span>ループ再生</span></label>
+            <p id="videoModeHint" class="hint video-only">自動再生OFFの場合は動画へ近づいてEキーで操作します。音の有無は3D表示の開始時に選びます。</p>
+            <label class="field range-field video-only"><span>音量 <output id="exhibitVolumeValue">100%</output></span><input id="exhibitVolume" type="range" min="0" max="100" step="5" /></label>
+            <label class="field range-field video-only"><span>聞こえる距離 <output id="exhibitHearingDistanceValue">6.0 m</output></span><input id="exhibitHearingDistance" type="range" min="1" max="20" step="0.5" /></label>
+            <p class="hint video-only">聞こえる距離の80%以内は設定音量、90%で50%、100%で10%になり、それより遠いと聞こえません。</p>
             <button id="deleteExhibitButton" class="text-button danger inspector-delete" type="button">この展示物を削除</button>
           </section>
 
@@ -81,9 +108,11 @@
             <dl>
               <div><dt>編集範囲</dt><dd>20 × 20 m</dd></div>
               <div><dt>グリッド</dt><dd>0.25 m</dd></div>
-              <div><dt>壁の高さ</dt><dd>3.00 m</dd></div>
-              <div><dt>壁の厚さ</dt><dd>0.15 m</dd></div>
+              <div><dt><label for="globalWallHeight">壁の高さ (m)</label></dt><dd><input id="globalWallHeight" class="setting-input" type="number" min="1" max="10" step="0.05" value="3" /></dd></div>
+              <div><dt><label for="globalWallThickness">壁の厚さ (m)</label></dt><dd><input id="globalWallThickness" class="setting-input" type="number" min="0.05" max="1" step="0.01" value="0.15" /></dd></div>
+              <div><dt><label for="globalWalkSpeed">歩く速度 (m/s)</label></dt><dd><input id="globalWalkSpeed" class="setting-input" type="number" min="0.5" max="5" step="0.1" value="1.3" /></dd></div>
             </dl>
+            <p class="hint">壁の高さと厚さはすべての通常壁に使われます。壁を選ぶと、その壁だけの値を設定できます。歩く速度は1.3 m/sが人の普通の歩く速さです。</p>
           </section>
 
           <section class="panel-section panel-bottom">
@@ -109,9 +138,19 @@
 
           <section id="previewView" class="view" aria-label="3Dプレビュー">
             <canvas id="previewCanvas"></canvas>
-            <div class="preview-overlay"><strong>クリックして歩く</strong><span>WASD / 矢印：移動　E：動画操作　Esc：解除</span></div>
-            <div id="interactionPrompt" class="interaction-prompt" hidden><strong>E</strong><span>動画を操作</span></div>
+            <div class="preview-overlay"><strong>クリックして歩く</strong><span>WASD / 矢印：移動　E：操作　Esc：解除</span></div>
+            <div id="interactionPrompt" class="interaction-prompt" hidden><strong>E</strong><span>操作</span></div>
             <button id="interactionExit" class="interaction-exit" type="button" hidden>展示に戻る</button>
+            <div id="previewStart" class="start-screen" hidden>
+              <div class="start-card">
+                <h2>展示を始める</h2>
+                <p>動画の音の有無を選んでください。</p>
+                <div class="start-actions">
+                  <button id="previewSoundOn" class="start-button primary" type="button">音ありで入館</button>
+                  <button id="previewSoundOff" class="start-button" type="button">音なしで入館</button>
+                </div>
+              </div>
+            </div>
             <div id="emptyPreview" class="empty-preview"><div class="empty-preview-icon" aria-hidden="true"></div><h2>まだ3D空間はありません</h2><p>壁で領域を閉じ、床ツールで塗りつぶしてください。</p></div>
           </section>
 
